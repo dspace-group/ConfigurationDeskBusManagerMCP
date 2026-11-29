@@ -23,10 +23,10 @@ The server exposes 81 tools across the 12 domains below.
 | --- | --- | --- |
 | [Application Lifecycle](application-lifecycle-mcp-tools.md) | 7 | Server startup, status, save, undo/redo, diagnostics |
 | [Project Management](project-management-mcp-tools.md) | 9 | Project locations, projects, backups |
-| [Application Management](app-management-mcp-tools.md) | 4 | Applications inside a project |
+| [Application Management](app-management-mcp-tools.md) | 5 | Applications inside a project |
 | [Application Configuration](application-configuration-mcp-tools.md) | 1 | Read-only configuration-tree inspection |
 | [Model Topology](model-topology-mcp-tools.md) | 12 | Behavior models, ports, model-to-model connections, application processes |
-| [Hardware Management](hardware-management-mcp-tools.md) | 8 | Physical platforms, imported topology, VEOS setup |
+| [Hardware Management](hardware-management-mcp-tools.md) | 7 | Physical platforms, imported topology, VEOS setup |
 | [Communication Matrix](communication-matrix-mcp-tools.md) | 6 | ARXML/DBC/LDF data, matrix properties, matrix replacement |
 | [Bus Configuration](bus-configuration-mcp-tools.md) | 12 | Restbus assignment, features, ports, BSC output |
 | [Bus Access](bus-access-mcp-tools.md) | 11 | Bus I/O blocks, bus access, channel assignment |
