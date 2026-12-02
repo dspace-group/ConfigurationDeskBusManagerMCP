@@ -6,7 +6,7 @@ from typing import Any, Callable
 
 from configurationdesk_com_bridge import dispatch
 
-OBSERVATION_TIMEOUT_MS = 5_000
+from sources.config.settings import get_settings
 
 
 async def dispatch_observation(fn: Callable[..., Any], *args: Any) -> Any:
@@ -14,6 +14,6 @@ async def dispatch_observation(fn: Callable[..., Any], *args: Any) -> Any:
     return await dispatch(
         fn,
         *args,
-        timeout_ms=OBSERVATION_TIMEOUT_MS,
+        timeout_ms=get_settings().com_observation_timeout_ms,
         reconnect=False,
     )

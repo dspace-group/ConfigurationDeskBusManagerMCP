@@ -66,9 +66,16 @@ class Settings(BaseSettings):
         default=30000,
         ge=500,
         le=120_000,
-        description="Wall-clock timeout (ms) for any single COM method call. "
+        description="Default wall-clock timeout (ms) for a dispatched COM operation. "
         "Calls that exceed this budget raise BridgeTimeoutError. "
         "The default stays above the internal verification observe window used by mutating COM operations.",
+    )
+    com_observation_timeout_ms: int = Field(
+        default=5_000,
+        ge=500,
+        le=120_000,
+        description="Wall-clock timeout (ms) for short COM observations such as status and listing calls. "
+        "Conflict export uses COM_TIMEOUT_MS instead.",
     )
     com_launch_timeout_ms: int = Field(
         default=30_000,

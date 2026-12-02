@@ -17,6 +17,22 @@ class TestSettings:
         s = Settings()
         assert s.mcp_transport == "stdio"
         assert s.com_timeout_ms == 30000
+        assert s.com_observation_timeout_ms == 5000
+
+    def test_timeout_environment_overrides(self, monkeypatch):
+        monkeypatch.setenv("COM_TIMEOUT_MS", "60000")
+        monkeypatch.setenv("COM_OBSERVATION_TIMEOUT_MS", "15000")
+
+        settings = Settings(_env_file=None)
+
+        assert settings.com_timeout_ms == 60000
+        assert settings.com_observation_timeout_ms == 15000
+
+    @pytest.mark.parametrize("field", ["com_timeout_ms", "com_observation_timeout_ms"])
+    @pytest.mark.parametrize("value", [499, 120001, "not-an-integer"])
+    def test_timeout_rejects_invalid_values(self, field, value):
+        with pytest.raises(ValueError, match=field):
+            Settings(_env_file=None, **{field: value})
 
     def test_get_settings_cached(self):
         a = get_settings()

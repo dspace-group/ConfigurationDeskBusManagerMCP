@@ -102,7 +102,7 @@ async def export_working_view(name: str, path: str) -> str:
 async def check_conflicts() -> str:
     try:
         conn = get_connection()
-        result = await dispatch_observation(working_view_com.check_conflicts, conn)
+        result = await dispatch(working_view_com.check_conflicts, conn, reconnect=False)
         return success_response(conflicts=result["conflicts"], count=result["count"])
     except BridgeError as exc:
         return tool_error_result(exc)
