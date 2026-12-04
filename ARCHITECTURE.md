@@ -15,7 +15,7 @@
 The project is a **standalone MCP server** split into two packages:
 
 - `configurationdesk_com_bridge` - Low-level COM bridge with a dedicated STA thread
-- `ConfigurationDeskMCP` - FastMCP server exposing 81 tools, 11 resources, and 15 prompts
+- `ConfigurationDeskMCP` - FastMCP server exposing 83 tools, 11 resources, and 15 prompts
 
 ```mermaid
 flowchart TB
@@ -25,10 +25,10 @@ flowchart TB
     subgraph MCP["ConfigurationDeskMCP  (sources/)"]
         direction TB
         Server["FastMCP Server"]
-        Tools["Tools (12 modules, 81 tools)"]
+        Tools["Tools (13 modules, 83 tools)"]
         Resources["Resources (guides)"]
         Prompts["Prompts (workflow)"]
-        Services["Services (12 modules)"]
+        Services["Services (13 modules)"]
         Server --- Tools & Resources & Prompts
         Tools -->|"calls services"| Services
     end
@@ -76,6 +76,7 @@ ConfigurationDeskMCP/
 │       ├── bus_access_com.py
 │       ├── bus_config_com.py
 │       ├── configuration_com.py
+│       ├── conflicts_com.py
 │       ├── hardware_com.py
 │       ├── io_functions_com.py
 │       ├── matrix_com.py
@@ -92,8 +93,8 @@ ConfigurationDeskMCP/
 │       ├── server/
 │       │   ├── app.py                # FastMCP instance and COM bridge lifespan
 │       │   └── registry.py           # Auto-discovers tool modules; registers resources/prompts
-│       ├── tools/                    # 12 MCP tool modules (decorator-based)
-│       ├── services/                 # 12 service modules (business logic)
+│       ├── tools/                    # 13 MCP tool modules (decorator-based)
+│       ├── services/                 # 13 service modules (business logic)
 │       ├── models/                   # Pydantic input models
 │       ├── resources/                # MCP resources (automation guides)
 │       ├── prompts/                  # MCP prompts (workflow templates)

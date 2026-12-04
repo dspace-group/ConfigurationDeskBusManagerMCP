@@ -51,3 +51,58 @@ async def get_conflicts_snapshot(
     ] = DEFAULT_PAGE_LIMIT,
 ) -> str:
     return await svc.get_conflicts_snapshot(offset, limit)
+
+
+@mcp.tool(
+    name="get_conflict_details",
+    description=(
+        "Read the details of specific conflicts through the ConfigurationDesk Conflicts API "
+        "(ConfigurationDesk 2026-B or later). Select conflicts the way the user sees them in the "
+        "Conflicts Viewer: by name, context_path, and/or property (each a case-insensitive "
+        "partial match; at least one is required). Every matching conflict is returned with its "
+        "summary plus affected_object (name, type, path), current_value, value_type, "
+        "additional_details, suggested_values (value, value_type, rating Preferred/Acceptable/"
+        "Avoid), and description. match_count is the total number of matches; truncated=true "
+        "means more matched than limit. If error_code is CONFLICT_NOT_FOUND, call "
+        "get_conflicts_snapshot to see the current conflicts. If error_code is "
+        "CONFLICT_API_UNAVAILABLE, do NOT retry: call check_conflicts instead."
+    ),
+    annotations={
+        "readOnlyHint": True,
+        "destructiveHint": False,
+        "idempotentHint": True,
+        "openWorldHint": False,
+    },
+)
+@with_preconditions("connection", "project", "application")
+async def get_conflict_details(
+    name: Annotated[
+        str | None,
+        Field(
+            description=(
+                "Part of the conflict name as shown in the Conflicts Viewer, e.g. "
+                "'No processing unit application defined'."
+            ),
+        ),
+    ] = None,
+    context_path: Annotated[
+        str | None,
+        Field(description="Part of the conflict's context path, e.g. 'CAN1/Frame1'."),
+    ] = None,
+    property: Annotated[
+        str | None,
+        Field(description="Part of the affected property or relation name, e.g. 'Cycle time'."),
+    ] = None,
+    limit: Annotated[
+        int,
+        Field(
+            ge=1,
+            le=svc.MAX_DETAILS_LIMIT,
+            description=(
+                f"Maximum number of matching conflicts to return. Defaults to "
+                f"{svc.DEFAULT_DETAILS_LIMIT}; maximum {svc.MAX_DETAILS_LIMIT}."
+            ),
+        ),
+    ] = svc.DEFAULT_DETAILS_LIMIT,
+) -> str:
+    return await svc.get_conflict_details(name, context_path, property, limit)

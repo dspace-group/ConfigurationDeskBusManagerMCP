@@ -1,0 +1,86 @@
+# Conflict Tools
+
+**Domain:** Configuration conflicts read through the ConfigurationDesk Conflicts API
+
+Use this domain to inspect the conflicts of the active application through the
+Conflicts API (`ActiveApplication.ConflictManager`), which ConfigurationDesk
+provides from 2026-B (26.4). For older releases, use `check_conflicts` in
+[Working Views and Conflicts](working-view-mcp-tools.md); it reads conflicts
+through the XML export and remains supported.
+
+## Tool Contract
+
+| Tool | Purpose | Safety notes |
+|---|---|---|
+| `get_conflicts_snapshot` | Take a conflicts snapshot: creation time, total count, counts per severity, and a page of conflict summaries. | Read-only; paginated with `offset` and `limit`. |
+| `get_conflict_details` | Read the details of conflicts selected by name, context path, or property. | Read-only; returns at most `limit` matches (default 20, maximum 100). |
+
+## Snapshot Response
+
+| Field | Meaning |
+|---|---|
+| `snapshot_time_utc` | ISO 8601 UTC time when ConfigurationDesk created the snapshot. |
+| `count` | Total number of conflicting settings in the snapshot. |
+| `severity_counts` | Number of conflicts per severity (`Error`, `Warning`, `Info`). |
+| `conflicts` | The requested page of conflicts. |
+
+Each conflict is one conflicting setting reported by ConfigurationDesk and contains:
+
+| Field | Meaning |
+|---|---|
+| `conflict_id` | Identifier derived from the conflict type, context set, context path, and affected property. It stays the same across snapshots while the conflict exists. |
+| `index` | Position in this snapshot only. Do not reuse it after the configuration changes. |
+| `name` | Display name of the conflict type, as shown in the Conflicts Viewer. |
+| `type` | Internal conflict type name. |
+| `context_set` | Context set, for example `ApplicationAndTaskModeling`. |
+| `context_path` | Slash-delimited path of the conflicting setting under the context set. |
+| `property` | Affected property or relation; empty when the conflict has none. |
+| `severity` | `Error`, `Warning`, or `Info`. |
+| `effects` | Effects such as `AbortBuild` or `ConfigurationWarning`. |
+| `suggested_value_count` | Number of values ConfigurationDesk suggests for resolving the conflict. |
+
+## Conflict Details
+
+`get_conflict_details` selects conflicts by what users see in the Conflicts
+Viewer instead of by `conflict_id`:
+
+| Parameter | Matching |
+|---|---|
+| `name` | Part of the conflict name, for example `No processing unit application defined`. |
+| `context_path` | Part of the context path, for example `CAN1/Frame1`. |
+| `property` | Part of the affected property or relation, for example `Cycle time`. |
+
+Matching ignores case and extra whitespace. At least one parameter is
+required; when several are given, a conflict must match all of them. Each
+match returns the snapshot fields above plus:
+
+| Field | Meaning |
+|---|---|
+| `affected_object` | `name`, `type`, and `path` of the affected object, or `null` when the conflict has none. |
+| `current_value` | Current value of the affected property or relation; objects are described like `affected_object`. |
+| `value_type` | Type name of the current value; empty when unavailable. |
+| `additional_details` | Extra explanation lines from ConfigurationDesk. |
+| `suggested_values` | Values that resolve the conflict, each with `value`, `value_type`, and `rating` (`Preferred`, `Acceptable`, or `Avoid`). |
+| `description` | Description of the conflict type. When ConfigurationDesk cannot describe the type, it is empty and `description_error` holds the reason. |
+
+The response also contains `match_count` (all matches), `returned_count`, and
+`truncated` (`true` when more conflicts matched than `limit`). If nothing
+matches, the tool returns `CONFLICT_NOT_FOUND`; call `get_conflicts_snapshot`
+to see the current conflicts.
+
+## Conflict Workflow
+
+1. Call `get_conflicts_snapshot` after configuration changes.
+2. If `next_offset` is not `null`, call it again with that `offset`.
+3. Call `get_conflict_details` with the conflict's name, context path, or
+   property to see what to change.
+4. Use the owning domain tool to resolve the issue, then take a new snapshot.
+5. If the response has `error_code` `CONFLICT_API_UNAVAILABLE`, the installed
+   ConfigurationDesk release has no Conflicts API. Do not retry; call
+   `check_conflicts` instead.
+
+## Related Guides
+
+- [Working Views and Conflicts](working-view-mcp-tools.md)
+- [Build Management](build-management-mcp-tools.md)
+- [Compatibility Matrix](../compatibility.md)

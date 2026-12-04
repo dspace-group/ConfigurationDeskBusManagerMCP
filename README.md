@@ -1,6 +1,6 @@
 # ConfigurationDesk MCP Server
 
-This MCP server automates dSPACE ConfigurationDesk and Bus Manager via their COM automation interfaces. It provides project, application, hardware, bus-configuration, communication-matrix, and build automation through **81 tools**, 11 resources, and 15 prompts.
+This MCP server automates dSPACE ConfigurationDesk and Bus Manager via their COM automation interfaces. It provides project, application, hardware, bus-configuration, communication-matrix, and build automation through **83 tools**, 11 resources, and 15 prompts.
 
 ConfigurationDesk and Bus Manager are useful partners for AI-driven real-time application configuration: a AI agent can create and adapt a configuration, while the dSPACE tools provide the domain operations, COM automation, and build integration on a local Windows machine.
 
@@ -154,10 +154,10 @@ flowchart TB
     subgraph MCP["ConfigurationDeskMCP"]
         direction TB
         Server["FastMCP Server\nsources/server/app.py"]
-        Tools["Tools\n12 domains · 81 tools"]
+        Tools["Tools\n13 domains · 83 tools"]
         Resources["Resources\nautomation guides"]
         Prompts["Prompts\nworkflow templates"]
-        Services["Services\n12 modules"]
+        Services["Services\n13 modules"]
         Models["Pydantic Models\nsources/models/"]
         Server --- Tools & Resources & Prompts
         Tools --> Services
@@ -198,7 +198,8 @@ flowchart TB
 | I/O Functions | `io_functions` | `add_io_function_block`, `list_io_function_block_types` |
 | Configuration | `configuration` | `list_configuration` |
 | Build | `build` | `build_application`, `get_build_result` |
-| Working View | `working_view` | `create_working_view`, `export_working_view` |
+| Working View | `working_view` | `create_working_view`, `export_working_view`, `check_conflicts` |
+| Conflicts | `conflicts` | `get_conflicts_snapshot`, `get_conflict_details` |
 
 The server exposes the domain tools listed above. For the full per-tool reference, see docs/tools/README.md. For ConfigurationDesk concepts, COM APIs, and feature semantics, use the documentation delivered with your licensed ConfigurationDesk release. This repository documents the MCP server and bridge; it does not republish ConfigurationDesk product documentation.
 
@@ -244,7 +245,7 @@ CI runs the same checks on Windows across Python 3.11–3.13 ([.github/workflows
 | docs/extending.md | Add tools, domains, resources, prompts |
 | docs/tools/README.md | Per-domain tool reference + glossary |
 | docs/prompts/README.md | Prompt coverage and copy-and-adapt workflow requests |
-| docs/prompts/tool-map.md | All 81 tools mapped to a prompt or domain guide |
+| docs/prompts/tool-map.md | All 83 tools mapped to a prompt or domain guide |
 | docs/clients.md | Connect VS Code, Claude, custom clients |
 | docs/mcp-inspector.md | Test tools interactively in a browser |
 | docs/windows-executable.md | Download and verify the Windows executable |

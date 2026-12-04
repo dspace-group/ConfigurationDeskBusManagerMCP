@@ -41,6 +41,7 @@
     "generate_bus_containers",
     "get_application_status",
     "get_build_result",
+    "get_conflict_details",
     "get_conflicts_snapshot",
     "get_project_path",
     "import_hardware_topology",

@@ -25,6 +25,9 @@ logger = get_logger(__name__)
 
 _SEVERITY_ORDER = ("Error", "Warning", "Info")
 
+DEFAULT_DETAILS_LIMIT = 20
+MAX_DETAILS_LIMIT = 100
+
 
 async def get_conflicts_snapshot(offset: int = 0, limit: int = DEFAULT_PAGE_LIMIT) -> str:
     try:
@@ -46,6 +49,95 @@ async def get_conflicts_snapshot(offset: int = 0, limit: int = DEFAULT_PAGE_LIMI
         conflicts=page.items,
         **page.response_metadata(),
     )
+
+
+async def get_conflict_details(
+    name: str | None = None,
+    context_path: str | None = None,
+    property_name: str | None = None,
+    limit: int = DEFAULT_DETAILS_LIMIT,
+) -> str:
+    criteria = {
+        "name": _normalize(name),
+        "context_path": _normalize(context_path),
+        "property": _normalize(property_name),
+    }
+    if not any(criteria.values()):
+        return error_response(
+            "Specify at least one of name, context_path, or property to select conflicts.",
+            transient=False,
+            error_code="INVALID_INPUT",
+            next_action=(
+                "Call `get_conflicts_snapshot` to see the conflicts, then pass the conflict name, "
+                "context path, or property as shown there."
+            ),
+        )
+
+    def matches(conflict: dict[str, Any]) -> bool:
+        return all(
+            not wanted or wanted in _normalize(conflict[field])
+            for field, wanted in criteria.items()
+        )
+
+    try:
+        conn = get_connection()
+        snapshot = await dispatch(
+            conflicts_com.read_conflicts_snapshot, conn, matches, limit, reconnect=False
+        )
+    except BridgeError as exc:
+        if exc.error_code == conflicts_com.CONFLICT_API_UNAVAILABLE:
+            return _api_unavailable_response(exc)
+        return tool_error_result(exc)
+    except Exception as e:
+        logger.exception("Error reading conflict details")
+        return error_response(str(e), transient=False)
+
+    conflicts = assign_conflict_ids(snapshot["conflicts"])
+    match_count = sum(1 for conflict in conflicts if matches(conflict))
+    if match_count == 0:
+        return error_response(
+            f"No conflict matches {_describe_criteria(name, context_path, property_name)} "
+            f"in the snapshot of {snapshot['creation_time_utc']} "
+            f"({len(conflicts)} conflict(s) in total).",
+            transient=False,
+            error_code="CONFLICT_NOT_FOUND",
+            next_action=(
+                "Call `get_conflicts_snapshot` to list the current conflicts. The conflict may "
+                "already be resolved."
+            ),
+        )
+
+    detailed = [
+        {**{k: v for k, v in conflict.items() if k != "details"}, **conflict["details"]}
+        for conflict in conflicts
+        if "details" in conflict
+    ]
+    return success_response(
+        snapshot_time_utc=snapshot["creation_time_utc"],
+        match_count=match_count,
+        returned_count=len(detailed),
+        truncated=len(detailed) < match_count,
+        conflicts=detailed,
+    )
+
+
+def _normalize(value: Any) -> str:
+    return " ".join(str(value or "").split()).casefold()
+
+
+def _describe_criteria(
+    name: str | None, context_path: str | None, property_name: str | None
+) -> str:
+    parts = [
+        f"{label} '{value}'"
+        for label, value in (
+            ("name", name),
+            ("context path", context_path),
+            ("property", property_name),
+        )
+        if value
+    ]
+    return " and ".join(parts)
 
 
 def assign_conflict_ids(conflicts: list[dict[str, Any]]) -> list[dict[str, Any]]:

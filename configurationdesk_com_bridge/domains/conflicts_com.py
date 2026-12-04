@@ -15,7 +15,7 @@ All functions must be called on the STA thread via dispatch().
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 
 from configurationdesk_com_bridge.errors import BridgeOperationError
 
@@ -47,16 +47,36 @@ EFFECT_NAMES: dict[int, str] = {
 _MISSING_MEMBER_HRESULTS = frozenset({0x80020003, 0x80020006})
 
 
-def read_conflicts_snapshot(connection) -> dict[str, Any]:
-    """Take a conflicts snapshot and return its creation time and conflicting-setting summaries."""
-    snapshot = _conflict_manager(connection).GetConflictsSnapshot()
-    return {
-        "creation_time_utc": _utc_iso(snapshot.CreationTimeUtc),
-        "conflicts": [
-            _read_conflict_summary(setting, index)
-            for index, setting in enumerate(_items(snapshot.ConflictingSettings))
-        ],
-    }
+RATING_NAMES: dict[int, str] = {1: "Preferred", 2: "Acceptable", 3: "Avoid"}
+
+_MAX_PARENT_DEPTH = 32
+
+
+def read_conflicts_snapshot(
+    connection,
+    select: Callable[[dict[str, Any]], bool] | None = None,
+    max_details: int = 0,
+) -> dict[str, Any]:
+    """Take a conflicts snapshot and return its creation time and conflicting-setting summaries.
+
+    When *select* is given, the first *max_details* summaries it accepts also get
+    a ``details`` entry, read from the same snapshot so details and summaries
+    cannot diverge.
+    """
+    manager = _conflict_manager(connection)
+    snapshot = manager.GetConflictsSnapshot()
+    descriptions: dict[str, dict[str, Any]] = {}
+    conflicts = []
+    for index, setting in enumerate(_items(snapshot.ConflictingSettings)):
+        summary = _read_conflict_summary(setting, index)
+        if select is not None and max_details > 0 and select(summary):
+            max_details -= 1
+            summary["details"] = _read_conflict_details(setting)
+            if summary["type"] not in descriptions:
+                descriptions[summary["type"]] = _read_description(manager, summary["type"])
+            summary["details"].update(descriptions[summary["type"]])
+        conflicts.append(summary)
+    return {"creation_time_utc": _utc_iso(snapshot.CreationTimeUtc), "conflicts": conflicts}
 
 
 def _conflict_manager(connection) -> Any:
@@ -94,6 +114,87 @@ def _read_conflict_summary(setting: Any, index: int) -> dict[str, Any]:
         "effects": [_enum_name(effect, EFFECT_NAMES) for effect in _items(setting.Effects)],
         "suggested_value_count": int(setting.SuggestedValues.Count),
     }
+
+
+def _read_conflict_details(setting: Any) -> dict[str, Any]:
+    return {
+        "affected_object": _describe_object(setting.AffectedObject),
+        "current_value": _json_value(setting.Value),
+        "value_type": setting.ValueType or "",
+        "additional_details": [str(item) for item in _items(setting.AdditionalDetails)],
+        "suggested_values": [
+            {
+                "value": _json_value(suggestion.Value),
+                "value_type": suggestion.ValueType or "",
+                "rating": _enum_name(suggestion.Rating, RATING_NAMES),
+            }
+            for suggestion in _items(setting.SuggestedValues)
+        ],
+    }
+
+
+def _read_description(manager: Any, conflict_type: str) -> dict[str, Any]:
+    # ConfigurationDesk rejects some conflict types it reports itself ("Unknown conflict type").
+    try:
+        return {"description": manager.GetConflictDescription(conflict_type) or ""}
+    except Exception as exc:  # noqa: BLE001
+        return {"description": "", "description_error": _com_message(exc)}
+
+
+def _describe_object(obj: Any) -> dict[str, Any] | None:
+    if obj is None:
+        return None
+    return {
+        "name": _safe(lambda: obj.Name) or "",
+        "type": _object_type(obj),
+        "path": _object_path(obj),
+    }
+
+
+def _object_type(obj: Any) -> str:
+    data_type = _safe(lambda: obj.Type)
+    name = _safe(lambda: data_type.Name) if data_type is not None else None
+    return str(name or _safe(lambda: obj.ImplementingType) or "")
+
+
+def _object_path(obj: Any) -> str:
+    parts: list[str] = []
+    node = obj
+    for _ in range(_MAX_PARENT_DEPTH):
+        name = _safe(lambda: node.Name)
+        if not name:
+            break
+        parts.append(str(name))
+        node = _safe(lambda: node.Parent)
+        if node is None:
+            break
+    return "/".join(reversed(parts))
+
+
+def _json_value(value: Any) -> Any:
+    if value is None or isinstance(value, (bool, int, float, str)):
+        return value
+    if isinstance(value, datetime):
+        return _utc_iso(value)
+    if isinstance(value, (list, tuple)):
+        return [_json_value(item) for item in value]
+    if hasattr(value, "_oleobj_"):
+        return _describe_object(value)
+    return str(value)
+
+
+def _safe(read: Callable[[], Any]) -> Any:
+    try:
+        return read()
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _com_message(exc: Exception) -> str:
+    excepinfo = getattr(exc, "excepinfo", None)
+    if excepinfo and len(excepinfo) > 2 and excepinfo[2]:
+        return str(excepinfo[2])
+    return str(exc)
 
 
 def _items(collection: Any) -> Iterator[Any]:

@@ -14,7 +14,7 @@ from sources.services import conflicts_service
 
 from tests.domains.conftest import run_ok, run_raw
 
-COVERS = ("get_conflicts_snapshot",)
+COVERS = ("get_conflicts_snapshot", "get_conflict_details")
 
 
 class _ComCollection:
@@ -26,6 +26,12 @@ class _ComCollection:
         return self._items[index]
 
 
+class _ComObject(SimpleNamespace):
+    """Stand-in for a late-bound COM data object; ``_oleobj_`` marks it as COM."""
+
+    _oleobj_ = object()
+
+
 def _com_setting(
     display_name,
     *,
@@ -34,6 +40,10 @@ def _com_setting(
     context_path="Executable application: No processing unit application defined",
     property_name="",
     suggested_values=(),
+    affected_object=None,
+    value=None,
+    value_type="",
+    additional_details=(),
 ):
     # Member names mirror the live ConfigurationDesk 26.4 ICaConflictingSetting type library.
     return SimpleNamespace(
@@ -45,11 +55,34 @@ def _com_setting(
         Severity=severity,
         Effects=_ComCollection(effects),
         SuggestedValues=_ComCollection(suggested_values),
+        AffectedObject=affected_object,
+        Value=value,
+        ValueType=value_type,
+        AdditionalDetails=_ComCollection(additional_details),
     )
+
+
+def _suggestion(value, rating, value_type="Double"):
+    return SimpleNamespace(Value=value, ValueType=value_type, Rating=rating)
 
 
 def _connection(manager):
     return SimpleNamespace(active=SimpleNamespace(ConflictManager=manager))
+
+
+def _com_manager(settings, descriptions=None):
+    descriptions = descriptions or {}
+    snapshot = SimpleNamespace(
+        CreationTimeUtc=datetime(2026, 12, 3, 8, 57, 36, tzinfo=timezone.utc),
+        ConflictingSettings=_ComCollection(settings),
+    )
+
+    def describe(conflict_type):
+        if conflict_type not in descriptions:
+            raise RuntimeError(f"Unknown conflict type '{conflict_type}'.")
+        return descriptions[conflict_type]
+
+    return SimpleNamespace(GetConflictsSnapshot=lambda: snapshot, GetConflictDescription=describe)
 
 
 def _conflict(type_, context_path, *, severity="Error", index=0, property_name=""):
@@ -66,65 +99,28 @@ def _conflict(type_, context_path, *, severity="Error", index=0, property_name="
     }
 
 
-class _FakeTypeLib:
-    """Minimal ITypeLib stand-in exposing enums as (name, {value: member})."""
+def _use_com(monkeypatch, manager):
+    """Route the service's dispatch through the real bridge function on fake COM objects."""
 
-    def __init__(self, enums):
-        self._enums = list(enums.items())
+    async def com_dispatch(fn, _connection_arg, *args, **_kwargs):
+        return fn(_connection(manager), *args)
 
-    def GetTypeInfoCount(self):
-        return len(self._enums)
-
-    def GetDocumentation(self, index):
-        return (self._enums[index][0], None, 0, None)
-
-    def GetTypeInfo(self, index):
-        members = list(self._enums[index][1].items())
-        return SimpleNamespace(
-            GetTypeAttr=lambda: SimpleNamespace(cVars=len(members)),
-            GetVarDesc=lambda i: SimpleNamespace(memid=i, value=members[i][0]),
-            GetDocumentation=lambda memid: (members[memid][1], None, 0, None),
-        )
-
-
-def _com_manager(snapshot):
-    library = _FakeTypeLib(
-        {
-            "Severity": {0: "Severity_Info", 1: "Severity_Warning", 2: "Severity_Error"},
-            "ConflictEffect": {
-                1: "ConflictEffect_ConfigurationWarning",
-                2: "ConflictEffect_AbortBuild",
-                3: "ConflictEffect_AbortBscFileGeneration",
-                4: "ConflictEffect_WarningDuringBuild",
-            },
-            "Rating": {1: "Rating_Preferred"},
-        }
-    )
-    type_info = SimpleNamespace(GetContainingTypeLib=lambda: (library, 0))
-    return SimpleNamespace(
-        GetConflictsSnapshot=lambda: snapshot,
-        _oleobj_=SimpleNamespace(GetTypeInfo=lambda: type_info),
-    )
+    monkeypatch.setattr(conflicts_service, "dispatch", com_dispatch)
 
 
 def test_read_conflicts_snapshot_maps_com_values():
-    snapshot = SimpleNamespace(
-        CreationTimeUtc=datetime(2026, 12, 3, 8, 57, 36, tzinfo=timezone.utc),
-        ConflictingSettings=_ComCollection(
-            [
-                _com_setting("Executable application: No processing unit application defined"),
-                _com_setting(
-                    "Unused frame",
-                    severity=1,
-                    effects=(1, 4),
-                    context_path="CAN1/Frame1",
-                    property_name="Cycle time",
-                    suggested_values=("10", "20"),
-                ),
-            ]
+    snapshot_settings = [
+        _com_setting("Executable application: No processing unit application defined"),
+        _com_setting(
+            "Unused frame",
+            severity=1,
+            effects=(1, 4),
+            context_path="CAN1/Frame1",
+            property_name="Cycle time",
+            suggested_values=(_suggestion(10, 1), _suggestion(20, 2)),
         ),
-    )
-    manager = _com_manager(snapshot)
+    ]
+    manager = _com_manager(snapshot_settings)
 
     result = conflicts_com.read_conflicts_snapshot(_connection(manager))
 
@@ -153,17 +149,6 @@ def test_read_conflicts_snapshot_maps_com_values():
             "suggested_value_count": 2,
         },
     ]
-
-
-def test_read_conflicts_snapshot_keeps_raw_values_without_type_library():
-    setting = _com_setting("X", severity=2, effects=(16,))
-    snapshot = SimpleNamespace(CreationTimeUtc="t", ConflictingSettings=_ComCollection([setting]))
-    manager = SimpleNamespace(GetConflictsSnapshot=lambda: snapshot)
-
-    result = conflicts_com.read_conflicts_snapshot(_connection(manager))
-
-    assert result["conflicts"][0]["severity"] == "2"
-    assert result["conflicts"][0]["effects"] == ["16"]
 
 
 def test_read_conflicts_snapshot_reports_missing_conflict_api():
@@ -209,29 +194,6 @@ def test_get_conflicts_snapshot_pages_and_counts_by_severity(fake_bridge, monkey
     assert payload["next_offset"] == 2
 
 
-def test_get_conflicts_snapshot_returns_display_labels(fake_bridge, monkeypatch):
-    conflict = {
-        **_conflict("A", "x"),
-        "context_set": "ApplicationAndTaskModeling",
-        "effects": ["AbortBuild", "AbortBscFileGeneration"],
-    }
-
-    async def fake_dispatch(*_args, **_kwargs):
-        return {"creation_time_utc": "t", "conflicts": [conflict]}
-
-    monkeypatch.setattr(conflicts_service, "dispatch", fake_dispatch)
-
-    payload = run_ok(conflicts_service.get_conflicts_snapshot())
-
-    assert payload["conflicts"][0]["context_set"] == "Application and Task Modeling"
-    assert payload["conflicts"][0]["effects"] == ["Abort build", "Abort bsc file generation"]
-
-
-def test_labels_are_derived_from_identifiers():
-    assert conflicts_service.context_set_label("FutureSetOfBSCFiles") == "Future Set of BSC Files"
-    assert conflicts_service.effect_label("AbortFutureExport") == "Abort future export"
-
-
 def test_get_conflicts_snapshot_routes_old_releases_to_check_conflicts(fake_bridge, monkeypatch):
     async def legacy_dispatch(*_args, **_kwargs):
         raise BridgeOperationError(
@@ -267,3 +229,102 @@ def test_conflict_ids_survive_index_shifts_and_disambiguate_duplicates():
     assert before[0]["conflict_id"] != before[1]["conflict_id"]
     assert same_path[0]["conflict_id"] != same_path[1]["conflict_id"]
     assert duplicates[1]["conflict_id"] == f"{duplicates[0]['conflict_id']}-2"
+
+
+def _cycle_time_conflict():
+    bus_config = _ComObject(Name="CAN1", Type=SimpleNamespace(Name="BusConfiguration"), Parent=None)
+    frame = _ComObject(Name="Frame1", Type=SimpleNamespace(Name="BusFrame"), Parent=bus_config)
+    return _com_setting(
+        "Frame: Invalid cycle time",
+        severity=1,
+        effects=(1,),
+        context_path="CAN1/Frame1",
+        property_name="Cycle time",
+        affected_object=frame,
+        value=0.0,
+        value_type="Double",
+        additional_details=("Cycle time must be greater than 0.",),
+        suggested_values=(_suggestion(0.01, 1), _suggestion(1.0, 3)),
+    )
+
+
+def test_get_conflict_details_selects_by_visible_fields(fake_bridge, monkeypatch):
+    manager = _com_manager(
+        [
+            _com_setting("Executable application: No processing unit application defined"),
+            _cycle_time_conflict(),
+        ],
+        descriptions={"Type.Frame: Invalid cycle time": "The cycle time is invalid."},
+    )
+    _use_com(monkeypatch, manager)
+
+    payload = run_ok(
+        conflicts_service.get_conflict_details(name="invalid  CYCLE", context_path="frame1")
+    )
+
+    assert payload["match_count"] == 1
+    assert payload["truncated"] is False
+    [conflict] = payload["conflicts"]
+    assert conflict["name"] == "Frame: Invalid cycle time"
+    assert conflict["property"] == "Cycle time"
+    assert conflict["affected_object"] == {
+        "name": "Frame1",
+        "type": "BusFrame",
+        "path": "CAN1/Frame1",
+    }
+    assert conflict["current_value"] == 0.0
+    assert conflict["value_type"] == "Double"
+    assert conflict["additional_details"] == ["Cycle time must be greater than 0."]
+    assert conflict["suggested_values"] == [
+        {"value": 0.01, "value_type": "Double", "rating": "Preferred"},
+        {"value": 1.0, "value_type": "Double", "rating": "Avoid"},
+    ]
+    assert conflict["description"] == "The cycle time is invalid."
+    assert conflict["conflict_id"].startswith("c-")
+
+
+def test_get_conflict_details_reports_unavailable_description_and_missing_object(
+    fake_bridge, monkeypatch
+):
+    _use_com(
+        monkeypatch,
+        _com_manager(
+            [_com_setting("Executable application: No processing unit application defined")]
+        ),
+    )
+
+    payload = run_ok(conflicts_service.get_conflict_details(name="processing unit"))
+
+    [conflict] = payload["conflicts"]
+    assert conflict["affected_object"] is None
+    assert conflict["suggested_values"] == []
+    assert conflict["description"] == ""
+    assert "Unknown conflict type" in conflict["description_error"]
+
+
+def test_get_conflict_details_limits_detail_reads(fake_bridge, monkeypatch):
+    _use_com(monkeypatch, _com_manager([_cycle_time_conflict() for _ in range(3)]))
+
+    payload = run_ok(conflicts_service.get_conflict_details(property_name="cycle", limit=2))
+
+    assert payload["match_count"] == 3
+    assert payload["returned_count"] == 2
+    assert payload["truncated"] is True
+    assert len({c["conflict_id"] for c in payload["conflicts"]}) == 2
+
+
+def test_get_conflict_details_reports_no_match(fake_bridge, monkeypatch):
+    _use_com(monkeypatch, _com_manager([_cycle_time_conflict()]))
+
+    payload = run_raw(conflicts_service.get_conflict_details(name="missing bus access"))
+
+    assert payload["success"] is False
+    assert payload["error_code"] == "CONFLICT_NOT_FOUND"
+    assert "get_conflicts_snapshot" in payload["next_action"]
+
+
+def test_get_conflict_details_requires_a_selector(fake_bridge):
+    payload = run_raw(conflicts_service.get_conflict_details(name="  "))
+
+    assert payload["success"] is False
+    assert payload["error_code"] == "INVALID_INPUT"
