@@ -31,6 +31,7 @@ SERVICE_MODULES: tuple[str, ...] = (
     "sources.services.io_functions_service",
     "sources.services.build_service",
     "sources.services.working_view_service",
+    "sources.services.conflicts_service",
     "sources.services.configuration_service",
     "sources.services._workflow_readiness",
     "sources.services._observations",
@@ -515,6 +516,11 @@ def dispatch_returns() -> dict[str, Any]:
         "remove_working_view": {"removed": True, "verified": True},
         "clear_all_working_views": {"verified": True},
         "export_working_view": lambda name, path, *a: {"verified": True, "path": path},
+        # ── conflicts_com ─────────────────────────────────────────────────
+        "read_conflicts_snapshot": {
+            "creation_time_utc": "2026-12-03T07:50:00+00:00",
+            "conflicts": [],
+        },
         # ── build_com ─────────────────────────────────────────────────────
         "build_application": {
             "success": True,

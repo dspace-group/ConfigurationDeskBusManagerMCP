@@ -148,6 +148,9 @@ _TOOL_CATEGORIES = """\
 - `clear_all_working_views` / `export_working_view`
 - `check_conflicts` — Detect and report configuration conflicts
 
+## Conflicts (ConfigurationDesk 2026-B or later)
+- `get_conflicts_snapshot` — Snapshot time, conflict count, and per-conflict name, context, severity, and effects; use `check_conflicts` on older releases
+
 ## Configuration
 - `list_configuration` — Show application configuration tree
 

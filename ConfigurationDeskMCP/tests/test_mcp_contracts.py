@@ -31,6 +31,7 @@ _PAGINATED_TOOL_NAMES = {
     "list_matrices",
     "find_matrix_elements",
     "list_configuration",
+    "get_conflicts_snapshot",
 }
 _CONDITIONALLY_DESTRUCTIVE_TOOL_NAMES = {
     "create_project",
