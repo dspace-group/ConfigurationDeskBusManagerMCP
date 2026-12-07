@@ -169,20 +169,44 @@ def _read_conflict_summary(setting: Any, index: int) -> dict[str, Any]:
 
 
 def _read_conflict_details(setting: Any) -> dict[str, Any]:
-    return {
-        "affected_object": _describe_object(setting.AffectedObject),
-        "current_value": _json_value(setting.Value),
-        "value_type": setting.ValueType or "",
-        "additional_details": [str(item) for item in _items(setting.AdditionalDetails)],
-        "suggested_values": [
-            {
-                "value": _json_value(suggestion.Value),
-                "value_type": suggestion.ValueType or "",
-                "rating": _enum_name(suggestion.Rating, RATING_NAMES),
-            }
-            for suggestion in _items(setting.SuggestedValues)
-        ],
-    }
+    details: dict[str, Any] = {"affected_object": _describe_object(setting.AffectedObject)}
+    try:
+        details["current_value"] = _json_value(setting.Value)
+    except Exception as exc:  # noqa: BLE001
+        details["current_value"] = None
+        details["current_value_error"] = _com_message(exc)
+    suggestions = setting.SuggestedValues
+    details.update(
+        {
+            "value_type": setting.ValueType or "",
+            "additional_details": [str(item) for item in _items(setting.AdditionalDetails)],
+            "suggested_values": [
+                _read_suggestion(suggestions, index) for index in range(int(suggestions.Count))
+            ],
+        }
+    )
+    return details
+
+
+def _read_suggestion(suggestions: Any, index: int) -> dict[str, Any]:
+    """Read one suggested value; a failure is reported in ``read_error`` instead of raised.
+
+    Some suggested objects cannot be marshalled through COM (ConfigurationDesk reports
+    "ComVisible(false) parent ... QueryInterface calls for IDispatch ... are disallowed").
+    """
+    entry: dict[str, Any] = {"value": None, "value_type": "", "rating": ""}
+    try:
+        suggestion = suggestions.Item(index)
+    except Exception as exc:  # noqa: BLE001
+        return {**entry, "read_error": _com_message(exc)}
+    entry["value_type"] = _safe(lambda: suggestion.ValueType) or ""
+    rating = _safe(lambda: suggestion.Rating)
+    entry["rating"] = "" if rating is None else _enum_name(rating, RATING_NAMES)
+    try:
+        entry["value"] = _json_value(suggestion.Value)
+    except Exception as exc:  # noqa: BLE001
+        entry["read_error"] = _com_message(exc)
+    return entry
 
 
 def _read_description(manager: Any, conflict_type: str) -> dict[str, Any]:
@@ -239,6 +263,9 @@ def _json_value(value: Any) -> Any:
     if isinstance(value, (list, tuple)):
         return [_json_value(item) for item in value]
     if hasattr(value, "_oleobj_"):
+        # Relations arrive as ICaDataObjects collections (Count/Item); ICaDataObject has no Count.
+        if _safe(lambda: value.Count) is not None:
+            return [_json_value(item) for item in _items(value)]
         return _describe_object(value)
     return str(value)
 

@@ -510,3 +510,102 @@ def test_solve_conflict_requires_exactly_one_match(fake_bridge, monkeypatch):
 
     assert payload["error_code"] == "AMBIGUOUS_CONFLICT"
     assert [c["context_path"] for c in payload["candidates"]] == ["A/1", "A/2"]
+
+
+class _ComObjects(_ComCollection):
+    """Stand-in for an ICaDataObjects relation collection."""
+
+    _oleobj_ = object()
+
+
+def test_get_conflict_details_lists_relation_values(fake_bridge, monkeypatch):
+    tasks = [
+        _ComObject(Name=name, Roles=_ComCollection(["Task", "XPathNode"]), Parent=None)
+        for name in ("Task (1)", "Task (2)")
+    ]
+    setting = _com_setting(
+        "Runnable function: Too many task assignments",
+        context_path="Combi/Runnable Function 1",
+        property_name="Assigned to",
+        value=_ComObjects(tasks),
+        value_type="ICaDataObjects",
+    )
+    empty = _com_setting(
+        "Runnable function: No task assignment",
+        context_path="Combi/Runnable Function 2",
+        property_name="Assigned to",
+        value=_ComObjects([]),
+        value_type="ICaDataObjects",
+    )
+    _use_com(monkeypatch, _com_manager([setting, empty]))
+
+    payload = run_ok(conflicts_service.get_conflict_details(property_name="assigned to"))
+
+    many, none = payload["conflicts"]
+    assert [v["name"] for v in many["current_value"]] == ["Task (1)", "Task (2)"]
+    assert many["current_value"][0]["role"] == "Task"
+    assert none["current_value"] == []
+
+
+class _UnreadableSuggestion:
+    """Suggested value whose Value cannot be marshalled through COM."""
+
+    ValueType = "ICaDataObject"
+    Rating = 1
+
+    @property
+    def Value(self):
+        raise RuntimeError("Type 'ComponentFunction_227' has a ComVisible(false) parent")
+
+
+def test_get_conflict_details_reports_unreadable_suggestion_per_value(fake_bridge, monkeypatch):
+    setting = _com_setting(
+        "Task: No runnable function assigned",
+        property_name="Assigned runnable function",
+        suggested_values=(_UnreadableSuggestion(), _suggestion(1.0, 2)),
+    )
+    _use_com(monkeypatch, _com_manager([setting]))
+
+    payload = run_ok(conflicts_service.get_conflict_details(name="no runnable function"))
+
+    unreadable, readable = payload["conflicts"][0]["suggested_values"]
+    assert unreadable["value"] is None
+    assert unreadable["rating"] == "Preferred"
+    assert "ComVisible(false)" in unreadable["read_error"]
+    assert readable == {"value": 1.0, "value_type": "Double", "rating": "Acceptable"}
+
+
+def test_solve_conflict_skips_unreadable_suggestion(fake_bridge, monkeypatch):
+    manager = _LiveManager([])
+    manager.settings = [
+        manager.make_applicable(
+            _com_setting("A", suggested_values=(_UnreadableSuggestion(), _suggestion(1.0, 2)))
+        )
+    ]
+    _use_com(monkeypatch, manager)
+
+    payload = run_ok(conflicts_service.solve_conflict(name="A"))
+
+    assert manager.applied == [1.0]
+    assert payload["applied_value"]["rating"] == "Acceptable"
+
+
+def test_solve_conflict_never_applies_suggestion_without_value(fake_bridge, monkeypatch):
+    manager = _LiveManager([])
+    manager.settings = [
+        manager.make_applicable(
+            _com_setting(
+                "Processing unit application: No processing unit assigned",
+                property_name="Assigned processing unit",
+                value="",
+                suggested_values=(_suggestion(None, 2, value_type=""),),
+            )
+        )
+    ]
+    _use_com(monkeypatch, manager)
+
+    payload = run_raw(conflicts_service.solve_conflict(name="no processing unit"))
+
+    assert manager.applied == []
+    assert payload["error_code"] == "NO_SUGGESTED_VALUE"
+    assert "1 have no value" in payload["error"]

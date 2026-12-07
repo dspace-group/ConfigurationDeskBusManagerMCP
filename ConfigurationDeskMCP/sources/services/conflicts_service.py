@@ -256,28 +256,47 @@ _RATING_PRIORITY = {"Preferred": 0, "Acceptable": 1}
 def choose_value(
     suggestions: list[dict[str, Any]], value: bool | int | float | str | None
 ) -> dict[str, Any]:
-    """Pick what to apply: the given value, or the best suggestion that is not rated Avoid."""
+    """Pick what to apply: the given value, or the best applicable suggestion.
+
+    Suggestions that could not be read, have no value, or are rated Avoid are
+    never applied automatically.
+    """
+    readable = [
+        (index, s)
+        for index, s in enumerate(suggestions)
+        if "read_error" not in s and s["value"] is not None
+    ]
     if value is not None:
-        for index, suggestion in enumerate(suggestions):
+        for index, suggestion in readable:
             if _same_value(suggestion["value"], value):
                 return {"suggestion_index": index}
         return {"value": value}
 
     usable = [
         (_RATING_PRIORITY.get(s["rating"], len(_RATING_PRIORITY)), index)
-        for index, s in enumerate(suggestions)
+        for index, s in readable
         if s["rating"] != "Avoid"
     ]
     if usable:
         return {"suggestion_index": min(usable)[1]}
-    if suggestions:
-        return {
-            "reason": (
-                "The conflict only has suggested values rated 'Avoid'; none is applied "
-                "automatically. Pass one explicitly as value only if the user accepts it."
-            )
-        }
-    return {"reason": "The conflict has no suggested value."}
+    if not suggestions:
+        return {"reason": "The conflict has no suggested value."}
+
+    skipped = Counter(
+        "could not be read"
+        if "read_error" in s
+        else "have no value"
+        if s["value"] is None
+        else "are rated 'Avoid'"
+        for s in suggestions
+    )
+    reasons = ", ".join(f"{count} {why}" for why, count in skipped.items())
+    return {
+        "reason": (
+            f"None of the {len(suggestions)} suggested value(s) can be applied automatically "
+            f"({reasons}). Pass a value explicitly only if the user accepts it."
+        )
+    }
 
 
 def _same_value(suggested: Any, wanted: bool | int | float | str) -> bool:

@@ -58,10 +58,10 @@ match returns the snapshot fields above plus:
 | Field | Meaning |
 |---|---|
 | `affected_object` | `name`, `role` (most specific role, for example `Task` or `ProcessingUnitApplication`), `type`, and `path` of the affected object, or `null` when the conflict has none. |
-| `current_value` | Current value of the affected property or relation; objects are described like `affected_object`. |
+| `current_value` | Current value of the affected property or relation. A single object is described like `affected_object`; a relation is a list of such objects (empty when nothing is assigned). |
 | `value_type` | Type name of the current value; empty when unavailable. |
 | `additional_details` | Extra explanation lines from ConfigurationDesk. |
-| `suggested_values` | Values that resolve the conflict, each with `value`, `value_type`, and `rating` (`Preferred`, `Acceptable`, or `Avoid`). |
+| `suggested_values` | Values that resolve the conflict, each with `value`, `value_type`, and `rating` (`Preferred`, `Acceptable`, or `Avoid`). When ConfigurationDesk cannot deliver a suggested value through COM, `value` is `null` and `read_error` holds the reason; the other suggestions are still returned. |
 | `description` | Description of the conflict type. When ConfigurationDesk cannot describe the type, it is empty and `description_error` holds the reason. |
 
 The response also contains `match_count` (all matches), `returned_count`, and
@@ -81,14 +81,15 @@ to see the current conflicts.
    - With `value`, that value is applied. When it equals a suggested value,
      the suggestion itself is applied, so object references work too.
    - Without `value`, the best suggested value is applied: `Preferred` before
-     `Acceptable`. Suggestions rated `Avoid` are never applied automatically.
+     `Acceptable`. Suggestions rated `Avoid`, suggestions without a value, and
+     suggestions that could not be read are never applied automatically.
 3. It applies the value through the conflicting setting's `Apply` method.
 4. It takes another snapshot and compares it with the first one.
 
 | Result | Meaning |
 |---|---|
 | `success=true`, `verified=true` | The conflict is gone. The response contains `previous_value`, `applied_value`, `new_conflicts` (conflicts the change caused), `other_resolved_count`, and `remaining_count`. |
-| `NO_SUGGESTED_VALUE` | Nothing was changed: the conflict has no suggested value, or only ones rated `Avoid`. `details` holds the conflict details; use them to resolve the conflict with the owning domain tool, or tell the user it cannot be solved automatically. |
+| `NO_SUGGESTED_VALUE` | Nothing was changed: the conflict has no suggested value, or none that can be applied automatically (rated `Avoid`, without a value, or unreadable); the error message counts each reason. `details` holds the conflict details; use them to resolve the conflict with the owning domain tool, or tell the user it cannot be solved automatically. |
 | `APPLY_FAILED` | ConfigurationDesk rejected the value; the error message explains why. |
 | `CONFLICT_NOT_RESOLVED` | The value was applied, but the conflict is still reported. Do not apply the same value again; use `undo` to revert it if needed. |
 | `CONFLICT_NOT_FOUND` | The conflict is not in the current snapshot; it may already be resolved. |
