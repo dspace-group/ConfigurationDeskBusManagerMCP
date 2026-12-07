@@ -15,7 +15,7 @@ For ConfigurationDesk product concepts, use the documentation delivered with you
 3. Use the domain pages below to choose tools by outcome.
 4. Check `success`, `verified`, `error_code`, `recovery_hint`, and `next_action`on every response.
 
-The server exposes 81 tools across the 12 domains below.
+The server exposes 82 tools across the 12 domains below.
 
 ## Domain Index
 
@@ -25,7 +25,7 @@ The server exposes 81 tools across the 12 domains below.
 | [Project Management](project-management-mcp-tools.md) | 9 | Project locations, projects, backups |
 | [Application Management](app-management-mcp-tools.md) | 5 | Applications inside a project |
 | [Application Configuration](application-configuration-mcp-tools.md) | 1 | Read-only configuration-tree inspection |
-| [Model Topology](model-topology-mcp-tools.md) | 12 | Behavior models, ports, model-to-model connections, application processes |
+| [Model Topology](model-topology-mcp-tools.md) | 13 | Behavior models, ports, model-to-model connections, application processes |
 | [Hardware Management](hardware-management-mcp-tools.md) | 7 | Physical platforms, imported topology, VEOS setup |
 | [Communication Matrix](communication-matrix-mcp-tools.md) | 6 | ARXML/DBC/LDF data, matrix properties, matrix replacement |
 | [Bus Configuration](bus-configuration-mcp-tools.md) | 12 | Restbus assignment, features, ports, BSC output |
@@ -52,7 +52,7 @@ Use `retryable` with `recovery_hint` and `next_action`; do not repeatedly retry 
 
 ## Pagination
 
-Potentially large read operations accept `offset` and `limit`: `list_bus_access_requests`, `find_bus_config_elements`, `list_matrices`, `find_matrix_elements`, and `list_configuration`. `offset` is zero-based; `limit` defaults to 100 and cannot exceed 1000. When `next_offset` is not `null`, pass it as the next call's `offset` to retrieve the following page.
+Potentially large read operations accept `offset` and `limit`: `list_bus_access_requests`, `find_bus_config_elements`, `list_matrices`, `find_matrix_elements`, `list_configuration`, and `list_model_connections`. `offset` is zero-based; `limit` defaults to 100 and cannot exceed 1000. When `next_offset` is not `null`, pass it as the next call's `offset` to retrieve the following page.
 
 Successful paginated responses include `count` and `total_count` for the full result size, `returned_count` for the current page, plus `offset`, `limit`, and `next_offset`. `list_matrices` applies the requested page independently to its `clusters` and `ecus` views; `view_counts` reports the complete size of each view.
 

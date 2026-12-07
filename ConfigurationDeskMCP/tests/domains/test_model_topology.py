@@ -25,6 +25,7 @@ COVERS = (
     "add_model_port_block_to_signal_chain",
     "list_model_port_blocks",
     "list_model_ports",
+    "list_model_connections",
     "connect_model_port_to_model_port",
     "connect_model_port_block_to_model_port_block",
 )
@@ -339,6 +340,55 @@ def test_create_application_process_without_default_task(fake_bridge):
 
 def test_list_models(fake_bridge):
     run_ok(model_svc.list_models())
+
+
+def test_list_model_connections(fake_bridge):
+    payload = run_ok(model_svc.list_model_connections())
+    assert payload["connections"] == []
+    assert payload["count"] == 0
+
+
+def test_list_model_connections_scope_direction_and_pagination(monkeypatch):
+    conn, _, _ = _connection_listing_fixture()
+
+    async def observe(fn, *args):
+        if fn is model_topology_com.list_models:
+            return ["A", "B", "C"]
+        return fn(*args)
+
+    monkeypatch.setattr(model_svc, "get_connection", lambda: conn)
+    monkeypatch.setattr(model_svc, "dispatch_observation", observe)
+
+    all_connections = run_ok(model_svc.list_model_connections())
+    assert all_connections["count"] == 4
+    pair = run_ok(model_svc.list_model_connections("A", "B"))
+    assert pair["count"] == 2
+    assert pair["unknown_direction_count"] == 1
+    same_model = run_ok(model_svc.list_model_connections("A", "A"))
+    assert same_model["count"] == 0
+    outgoing = run_ok(model_svc.list_model_connections("A", direction="outgoing", limit=1))
+    assert outgoing["count"] == 2
+    assert outgoing["returned_count"] == 1
+    assert outgoing["next_offset"] == 1
+    assert outgoing["unknown_direction_count"] == 1
+    assert outgoing["connections"][0]["source"]["model_name"] == "A"
+    incoming = run_ok(model_svc.list_model_connections("A", direction="incoming"))
+    assert incoming["count"] == 1
+    assert incoming["connections"][0]["source"]["model_name"] == "C"
+    assert incoming["connections"][0]["target"]["model_name"] == "A"
+    missing = run_raw(model_svc.list_model_connections("A", "Missing"))
+    assert missing["success"] is False
+    assert "Missing" in missing["error"]
+
+
+def test_list_model_connections_input_requires_scope_for_direction_and_pair():
+    from pydantic import ValidationError
+    from sources.models.model_topology_inputs import ListModelConnectionsInput
+
+    with pytest.raises(ValidationError):
+        ListModelConnectionsInput(direction="incoming")
+    with pytest.raises(ValidationError):
+        ListModelConnectionsInput(other_model_name="B")
 
 
 def test_add_model_to_signal_chain(fake_bridge):
@@ -833,6 +883,100 @@ class _Port(_TopologyNode):
     def __init__(self, name):
         super().__init__(name, _PORT_PROPS)
         self.ConnectedObjects = []
+
+
+def _connection_listing_fixture():
+    class Port(_Port):
+        def __init__(self, name, port_type):
+            super().__init__(name)
+            self.Links = []
+            next(p for p in self.Properties._handles if p.Name == "PortType").Value = port_type
+
+        def Equals(self, other):
+            return self is other
+
+    def block(name, port):
+        return _TopologyNode(name, _BLOCK_PROPS, [port])
+
+    a_out, a_in, a_unknown = Port("Speed", 3), Port("Torque", 2), Port("Other", 7)
+    b_in, b_unknown = Port("Speed", 2), Port("Other", 8)
+    c_in, c_out = Port("Speed", 2), Port("Torque", 3)
+    external = Port("Hardware", 2)
+    a = _TopologyNode(
+        "A",
+        ["Name", "Source type"],
+        [
+            _TopologyNode("Sub", _SUBSYSTEM_PROPS, [block("Out", a_out)]),
+            block("In", a_in),
+            block("Unknown", a_unknown),
+        ],
+    )
+    b = _TopologyNode(
+        "B", ["Name", "Source type"], [block("In", b_in), block("Unknown", b_unknown)]
+    )
+    c = _TopologyNode("C", ["Name", "Source type"], [block("In", c_in), block("Out", c_out)])
+
+    def link(first, second):
+        item = SimpleNamespace(First=first, Second=second)
+        first.Links.append(item)
+        second.Links.append(item)
+
+    link(b_in, a_out)
+    link(a_out, c_in)
+    link(a_in, c_out)
+    link(a_unknown, b_unknown)
+    link(a_out, external)
+    return SimpleNamespace(model_topology=_TopologyNode("mt", [], [a, b, c])), a_out, b_in
+
+
+def test_list_model_connections_reads_links_once_and_derives_direction():
+    conn, _, _ = _connection_listing_fixture()
+    result = model_topology_com.list_model_connections(conn)
+
+    assert len(result) == 4
+    first = result[0]
+    assert first["type"] == "model_port_mapping"
+    assert first["source"]["full_path"] == "A/Sub/Out/Speed"
+    assert first["target"]["full_path"] == "B/In/Speed"
+    assert first["name"] == "A/Sub/Out/Speed -> B/In/Speed"
+    assert first["endpoints"][0]["model_name"] == "B"
+    unknown = next(item for item in result if item["direction"] == "unknown")
+    assert unknown["source"] is None
+    assert unknown["target"] is None
+    assert {end["model_name"] for end in unknown["endpoints"]} == {"A", "B"}
+    assert len(model_topology_com.list_model_connections(conn, "B")) == 2
+
+
+def test_list_model_connections_surfaces_com_failure():
+    conn, port, _ = _connection_listing_fixture()
+
+    class BrokenLinks:
+        def __iter__(self):
+            raise RuntimeError("link read failed")
+
+    port.Links = BrokenLinks()
+    with pytest.raises(RuntimeError, match="link read failed"):
+        model_topology_com.list_model_connections(conn)
+
+
+def test_list_model_connections_same_model_pair(monkeypatch):
+    conn, a_out, _ = _connection_listing_fixture()
+    a_in = conn.model_topology.Item("A").Item("In").Item("Torque")
+    link = SimpleNamespace(First=a_in, Second=a_out)
+    a_in.Links.append(link)
+    a_out.Links.append(link)
+
+    async def observe(fn, *args):
+        if fn is model_topology_com.list_models:
+            return ["A", "B", "C"]
+        return fn(*args)
+
+    monkeypatch.setattr(model_svc, "get_connection", lambda: conn)
+    monkeypatch.setattr(model_svc, "dispatch_observation", observe)
+    result = run_ok(model_svc.list_model_connections("A", "A"))
+    assert result["count"] == 1
+    assert result["connections"][0]["source"]["model_name"] == "A"
+    assert result["connections"][0]["target"]["model_name"] == "A"
 
 
 def _xml_item(name, context="", effect="", prop="", value="", children=()):

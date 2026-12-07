@@ -19,6 +19,7 @@ ports available for connection, and create application processes.
 | `add_model_port_block_to_signal_chain` | Make one named model port block available. | Use `list_model_port_blocks` first when the name is unknown. Rejects names that exist at several hierarchy levels. |
 | `list_model_port_blocks` | List available model port blocks, including blocks in subsystems, with their hierarchy paths. | Read-only. |
 | `list_model_ports` | List the model ports inside the model port blocks, with their read-only properties. | Read-only; pass `port_block_name` (name or hierarchy path) to scope to matching blocks. `leaf_ports` (paginated with `offset`/`limit`) also lists ports nested in port groups. |
+| `list_model_connections` | Inspect existing model-to-model port mappings for all models, one model, or a pair. | Read-only; filter by direction relative to `model_name`. Use `offset` and `limit` to page through `connections`. |
 | `connect_model_port_to_model_port` | Map one model port to another model port (model communication), like drawing the mapping line manually. | ConfigurationDesk applies its mapping rules; refused mappings create no link. Not idempotent: a second identical call is refused. |
 | `connect_model_port_block_to_model_port_block` | Map all name-matching ports of two model port blocks or port groups, like dragging one connector square onto another. | ConfigurationDesk pairs the ports by name; existing links stay. Idempotent: a repeated call creates nothing. |
 
@@ -41,6 +42,7 @@ ports available for connection, and create application processes.
 | One named model port block | `add_model_port_block_to_signal_chain` |
 | Discover exact model port block names | `list_model_port_blocks` |
 | Inspect port direction, data type, or width | `list_model_ports` |
+| Inspect existing model-to-model mappings and data direction | `list_model_connections` |
 | Connect one model port to another model port | `connect_model_port_to_model_port` |
 | Connect one model port block or port group to another model port block or port group | `connect_model_port_block_to_model_port_block` |
 
@@ -69,6 +71,24 @@ the bus hierarchy of a bus simulation container
   `full_path`.
   `leaf_ports` is paginated; `leaf_ports_page` holds `total_count`,
   `returned_count`, `offset`, `limit`, and `next_offset`.
+
+## Listing Model Port Connections
+
+`list_model_connections` returns one entry per model-port mapping, including
+`name`, `source`, `target`, and `type`. Endpoints identify the model, port block,
+port path, and direction; their full paths distinguish nested blocks. Each
+mapping is named after its endpoint paths and has type `model_port_mapping`.
+
+Omit `model_name` to list all models' mappings. Specify it to list mappings
+involving that model, and optionally `other_model_name` to restrict the other
+endpoint. `direction="incoming"` finds mappings sending data to `model_name`;
+`"outgoing"` finds mappings sending data from it. The data direction is inferred
+from data outports and inports, not the COM link's endpoint order. Links whose
+direction cannot be established have null `source` and `target`, with both
+endpoints in `endpoints`. Directional filters exclude these links and report
+their number in `unknown_direction_count`. Connections to I/O function blocks
+and other non-model objects are not included. To read the next page, pass
+`next_offset` as `offset`.
 
 ## Connecting Model Ports to Model Ports
 

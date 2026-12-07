@@ -695,6 +695,59 @@ async def list_model_ports(
         return error_response(str(e), transient=False)
 
 
+async def list_model_connections(
+    model_name: Optional[str] = None,
+    other_model_name: Optional[str] = None,
+    direction: str = "all",
+    offset: int = 0,
+    limit: int = DEFAULT_PAGE_LIMIT,
+) -> str:
+    try:
+        conn = get_connection()
+        if model_name is not None or other_model_name is not None:
+            names = await dispatch_observation(model_topology_com.list_models, conn)
+            for requested in (model_name, other_model_name):
+                if requested is not None and requested not in names:
+                    return error_response(
+                        f"Model '{requested}' not found. Available models: "
+                        f"{', '.join(names) or '(none)'}.",
+                        transient=False,
+                        next_action="Call `list_models` and use an available model name.",
+                    )
+        connections = await dispatch_observation(
+            model_topology_com.list_model_connections, conn, model_name
+        )
+        if other_model_name is not None:
+            model_pair = {model_name, other_model_name}
+            connections = [
+                item
+                for item in connections
+                if {end["model_name"] for end in item["endpoints"]} == model_pair
+            ]
+        unknown_direction_count = sum(item["direction"] == "unknown" for item in connections)
+        if direction != "all":
+            side = "source" if direction == "outgoing" else "target"
+            connections = [
+                item
+                for item in connections
+                if item[side] is not None and item[side]["model_name"] == model_name
+            ]
+        page = paginate(connections, offset=offset, limit=limit)
+        return success_response(
+            model_name=model_name,
+            other_model_name=other_model_name,
+            direction=direction,
+            connections=page.items,
+            unknown_direction_count=unknown_direction_count,
+            **page.response_metadata(),
+        )
+    except BridgeError as exc:
+        return tool_error_result(exc)
+    except Exception as e:
+        logger.exception("Error listing model connections")
+        return error_response(str(e), transient=False)
+
+
 def _involves_ports(item: dict, port_names: set[str]) -> bool:
     names: set[str] = set()
     pending = [item]

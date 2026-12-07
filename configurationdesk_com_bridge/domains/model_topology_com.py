@@ -1133,13 +1133,80 @@ def connect_model_port_to_model_port(
 _PORT_TYPE_DIRECTIONS = {"2": "inport", "3": "outport"}
 
 
+def _port_direction(port: Any) -> Optional[str]:
+    return _PORT_TYPE_DIRECTIONS.get(str(_read_model_port_properties(port).get("port_type")))
+
+
 def _block_direction(block: Any) -> Optional[str]:
     """Return 'inport' or 'outport' when all model ports of *block* share that direction."""
-    directions = {
-        _PORT_TYPE_DIRECTIONS.get(str(_read_model_port_properties(port).get("port_type")))
-        for _, port in iter_leaf_ports(block)
-    }
+    directions = {_port_direction(port) for _, port in iter_leaf_ports(block)}
     return directions.pop() if len(directions) == 1 else None
+
+
+def list_model_connections(connection, model_name: Optional[str] = None) -> list[dict[str, Any]]:
+    """List each model-port mapping once, optionally restricted to links involving *model_name*.
+
+    COM link endpoints are unordered. Only a data outport paired with a data
+    inport identifies a source and target; keep both endpoints otherwise.
+    """
+    endpoints: list[tuple[Any, dict[str, Any]]] = []
+    by_name: dict[str, list[int]] = {}
+    for model in connection.model_topology:
+        for ref in collect_model_port_blocks(model, model.Name):
+            for path, port in iter_leaf_ports(ref.block):
+                port_path = PATH_SEPARATOR.join(path)
+                endpoint = {
+                    "model_name": model.Name,
+                    "port_block_name": ref.name,
+                    "port_block_path": ref.path,
+                    "port_name": path[-1],
+                    "port_path": port_path,
+                    "full_path": f"{ref.path}{PATH_SEPARATOR}{port_path}",
+                    "direction": _port_direction(port),
+                }
+                by_name.setdefault(port.Name, []).append(len(endpoints))
+                endpoints.append((port, endpoint))
+
+    def locate(port: Any) -> Optional[int]:
+        for index in by_name.get(port.Name, []):
+            if endpoints[index][0].Equals(port):
+                return index
+        return None
+
+    seen: set[tuple[int, int]] = set()
+    connections: list[dict[str, Any]] = []
+    for port, endpoint in endpoints:
+        if model_name is not None and endpoint["model_name"] != model_name:
+            continue
+        for link in port.Links:
+            first_index, second_index = locate(link.First), locate(link.Second)
+            if first_index is None or second_index is None:
+                continue
+            key = min(first_index, second_index), max(first_index, second_index)
+            if key in seen:
+                continue
+            seen.add(key)
+            first, second = endpoints[first_index][1], endpoints[second_index][1]
+            source = target = None
+            if first["direction"] == "outport" and second["direction"] == "inport":
+                source, target = first, second
+            elif second["direction"] == "outport" and first["direction"] == "inport":
+                source, target = second, first
+            if source is not None and target is not None:
+                name = f"{source['full_path']} -> {target['full_path']}"
+            else:
+                name = f"{first['full_path']} -- {second['full_path']}"
+            connections.append(
+                {
+                    "name": name,
+                    "source": source,
+                    "target": target,
+                    "type": "model_port_mapping",
+                    "direction": "known" if source is not None else "unknown",
+                    "endpoints": [first, second],
+                }
+            )
+    return connections
 
 
 def _resolve_group_endpoint(

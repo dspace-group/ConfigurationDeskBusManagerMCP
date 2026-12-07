@@ -13,6 +13,7 @@ from sources.models.model_topology_inputs import (
     ConnectModelPortBlockToModelPortBlockInput,
     ConnectModelPortToModelPortInput,
     CreateApplicationProcessInput,
+    ListModelConnectionsInput,
     ListModelPortBlocksInput,
     ListModelPortsInput,
     RemoveModelInput,
@@ -530,6 +531,34 @@ async def list_model_port_blocks(input: ListModelPortBlocksInput) -> str:
 async def list_model_ports(input: ListModelPortsInput) -> str:
     return await svc.list_model_ports(
         input.model_name, input.port_block_name, input.offset, input.limit
+    )
+
+
+@mcp.tool(
+    name="list_model_connections",
+    description=(
+        "[SIGNAL CHAIN — DISCOVERY] DECISION RULE: use this tool to inspect existing mappings "
+        "between model ports. To inspect port properties instead, use list_model_ports. "
+        "TRIGGER PHRASES: 'which models send data to Plant?', 'where does Plant send data?', "
+        "'show the connections between Plant and Controller'. "
+        "INPUT: omit model_name for all mappings, or name a model and optionally other_model_name "
+        "for a pair. Relative to model_name, 'incoming' finds senders and 'outgoing' finds receivers. "
+        "WHAT IT RETURNS: each mapping's name, type, and endpoint paths. Data outports and inports "
+        "identify source and target; both are null when direction is unknown. Directional filters "
+        "exclude those mappings; unknown_direction_count counts them before filtering. "
+        "Pass next_offset as offset for the next page. Read-only — does not create connections."
+    ),
+    annotations={
+        "readOnlyHint": True,
+        "destructiveHint": False,
+        "idempotentHint": True,
+        "openWorldHint": False,
+    },
+)
+@with_preconditions("connection", "project", "application")
+async def list_model_connections(input: ListModelConnectionsInput) -> str:
+    return await svc.list_model_connections(
+        input.model_name, input.other_model_name, input.direction, input.offset, input.limit
     )
 
 
