@@ -360,17 +360,15 @@ def test_list_model_connections_scope_direction_and_pagination(monkeypatch):
     monkeypatch.setattr(model_svc, "dispatch_observation", observe)
 
     all_connections = run_ok(model_svc.list_model_connections())
-    assert all_connections["count"] == 4
+    assert all_connections["count"] == 3
     pair = run_ok(model_svc.list_model_connections("A", "B"))
-    assert pair["count"] == 2
-    assert pair["unknown_direction_count"] == 1
+    assert pair["count"] == 1
     same_model = run_ok(model_svc.list_model_connections("A", "A"))
     assert same_model["count"] == 0
     outgoing = run_ok(model_svc.list_model_connections("A", direction="outgoing", limit=1))
     assert outgoing["count"] == 2
     assert outgoing["returned_count"] == 1
     assert outgoing["next_offset"] == 1
-    assert outgoing["unknown_direction_count"] == 1
     assert outgoing["connections"][0]["source"]["model_name"] == "A"
     incoming = run_ok(model_svc.list_model_connections("A", direction="incoming"))
     assert incoming["count"] == 1
@@ -933,18 +931,15 @@ def test_list_model_connections_reads_links_once_and_derives_direction():
     conn, _, _ = _connection_listing_fixture()
     result = model_topology_com.list_model_connections(conn)
 
-    assert len(result) == 4
+    assert len(result) == 3
     first = result[0]
     assert first["type"] == "model_port_mapping"
     assert first["source"]["full_path"] == "A/Sub/Out/Speed"
     assert first["target"]["full_path"] == "B/In/Speed"
     assert first["name"] == "A/Sub/Out/Speed -> B/In/Speed"
     assert first["endpoints"][0]["model_name"] == "B"
-    unknown = next(item for item in result if item["direction"] == "unknown")
-    assert unknown["source"] is None
-    assert unknown["target"] is None
-    assert {end["model_name"] for end in unknown["endpoints"]} == {"A", "B"}
-    assert len(model_topology_com.list_model_connections(conn, "B")) == 2
+    assert all(item["source"] is not None and item["target"] is not None for item in result)
+    assert len(model_topology_com.list_model_connections(conn, "B")) == 1
 
 
 def test_list_model_connections_surfaces_com_failure():

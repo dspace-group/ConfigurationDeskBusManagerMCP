@@ -1192,17 +1192,14 @@ def list_model_connections(connection, model_name: Optional[str] = None) -> list
                 source, target = first, second
             elif second["direction"] == "outport" and first["direction"] == "inport":
                 source, target = second, first
-            if source is not None and target is not None:
-                name = f"{source['full_path']} -> {target['full_path']}"
-            else:
-                name = f"{first['full_path']} -- {second['full_path']}"
+            if source is None or target is None:
+                continue
             connections.append(
                 {
-                    "name": name,
+                    "name": f"{source['full_path']} -> {target['full_path']}",
                     "source": source,
                     "target": target,
                     "type": "model_port_mapping",
-                    "direction": "known" if source is not None else "unknown",
                     "endpoints": [first, second],
                 }
             )

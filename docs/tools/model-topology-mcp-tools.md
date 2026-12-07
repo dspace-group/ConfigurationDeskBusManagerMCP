@@ -83,12 +83,10 @@ Omit `model_name` to list all models' mappings. Specify it to list mappings
 involving that model, and optionally `other_model_name` to restrict the other
 endpoint. `direction="incoming"` finds mappings sending data to `model_name`;
 `"outgoing"` finds mappings sending data from it. The data direction is inferred
-from data outports and inports, not the COM link's endpoint order. Links whose
-direction cannot be established have null `source` and `target`, with both
-endpoints in `endpoints`. Directional filters exclude these links and report
-their number in `unknown_direction_count`. Connections to I/O function blocks
-and other non-model objects are not included. To read the next page, pass
-`next_offset` as `offset`.
+from data outports and inports, not the COM link's endpoint order. Mappings
+without a recognized data-port direction are omitted. Connections to I/O
+function blocks and other non-model objects are not included. To read the next
+page, pass `next_offset` as `offset`.
 
 ## Connecting Model Ports to Model Ports
 

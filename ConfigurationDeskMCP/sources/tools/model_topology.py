@@ -543,9 +543,9 @@ async def list_model_ports(input: ListModelPortsInput) -> str:
         "'show the connections between Plant and Controller'. "
         "INPUT: omit model_name for all mappings, or name a model and optionally other_model_name "
         "for a pair. Relative to model_name, 'incoming' finds senders and 'outgoing' finds receivers. "
-        "WHAT IT RETURNS: each mapping's name, type, and endpoint paths. Data outports and inports "
-        "identify source and target; both are null when direction is unknown. Directional filters "
-        "exclude those mappings; unknown_direction_count counts them before filtering. "
+        "WHAT IT RETURNS: each recognized data-port mapping's name, source, target, type, and "
+        "endpoint paths. Source and target are identified from data outports and inports. "
+        "Mappings without a recognized data-port direction are omitted. "
         "Pass next_offset as offset for the next page. Read-only — does not create connections."
     ),
     annotations={

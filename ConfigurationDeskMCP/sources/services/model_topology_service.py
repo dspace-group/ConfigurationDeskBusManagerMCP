@@ -724,7 +724,6 @@ async def list_model_connections(
                 for item in connections
                 if {end["model_name"] for end in item["endpoints"]} == model_pair
             ]
-        unknown_direction_count = sum(item["direction"] == "unknown" for item in connections)
         if direction != "all":
             side = "source" if direction == "outgoing" else "target"
             connections = [
@@ -738,7 +737,6 @@ async def list_model_connections(
             other_model_name=other_model_name,
             direction=direction,
             connections=page.items,
-            unknown_direction_count=unknown_direction_count,
             **page.response_metadata(),
         )
     except BridgeError as exc:
