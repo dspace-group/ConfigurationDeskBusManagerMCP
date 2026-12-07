@@ -14,6 +14,7 @@ through the XML export and remains supported.
 |---|---|---|
 | `get_conflicts_snapshot` | Take a conflicts snapshot: creation time, total count, counts per severity, and a page of conflict summaries. | Read-only; paginated with `offset` and `limit`. |
 | `get_conflict_details` | Read the details of conflicts selected by name, context path, or property. | Read-only; returns at most `limit` matches (default 20, maximum 100). |
+| `solve_conflict` | Apply a suggested or given value to one conflict and verify the result. | Changes project state; never applies a suggestion rated `Avoid` automatically. |
 
 ## Snapshot Response
 
@@ -56,7 +57,7 @@ match returns the snapshot fields above plus:
 
 | Field | Meaning |
 |---|---|
-| `affected_object` | `name`, `type`, and `path` of the affected object, or `null` when the conflict has none. |
+| `affected_object` | `name`, `role` (most specific role, for example `Task` or `ProcessingUnitApplication`), `type`, and `path` of the affected object, or `null` when the conflict has none. |
 | `current_value` | Current value of the affected property or relation; objects are described like `affected_object`. |
 | `value_type` | Type name of the current value; empty when unavailable. |
 | `additional_details` | Extra explanation lines from ConfigurationDesk. |
@@ -68,13 +69,39 @@ The response also contains `match_count` (all matches), `returned_count`, and
 matches, the tool returns `CONFLICT_NOT_FOUND`; call `get_conflicts_snapshot`
 to see the current conflicts.
 
+## Solving a Conflict
+
+`solve_conflict` changes exactly one conflict. Select it with the same
+`name`, `context_path`, and `property` parameters as `get_conflict_details`
+(the selection must match exactly one conflict, otherwise the tool returns
+`AMBIGUOUS_CONFLICT` with the candidates), or with a known `conflict_id`.
+
+1. The tool takes a snapshot and locates the conflict.
+2. It chooses the value to apply:
+   - With `value`, that value is applied. When it equals a suggested value,
+     the suggestion itself is applied, so object references work too.
+   - Without `value`, the best suggested value is applied: `Preferred` before
+     `Acceptable`. Suggestions rated `Avoid` are never applied automatically.
+3. It applies the value through the conflicting setting's `Apply` method.
+4. It takes another snapshot and compares it with the first one.
+
+| Result | Meaning |
+|---|---|
+| `success=true`, `verified=true` | The conflict is gone. The response contains `previous_value`, `applied_value`, `new_conflicts` (conflicts the change caused), `other_resolved_count`, and `remaining_count`. |
+| `NO_SUGGESTED_VALUE` | Nothing was changed: the conflict has no suggested value, or only ones rated `Avoid`. `details` holds the conflict details; use them to resolve the conflict with the owning domain tool, or tell the user it cannot be solved automatically. |
+| `APPLY_FAILED` | ConfigurationDesk rejected the value; the error message explains why. |
+| `CONFLICT_NOT_RESOLVED` | The value was applied, but the conflict is still reported. Do not apply the same value again; use `undo` to revert it if needed. |
+| `CONFLICT_NOT_FOUND` | The conflict is not in the current snapshot; it may already be resolved. |
+| `verified=false` | The value was applied, but the follow-up snapshot failed. Call `get_conflicts_snapshot` to check. |
+
 ## Conflict Workflow
 
 1. Call `get_conflicts_snapshot` after configuration changes.
 2. If `next_offset` is not `null`, call it again with that `offset`.
 3. Call `get_conflict_details` with the conflict's name, context path, or
    property to see what to change.
-4. Use the owning domain tool to resolve the issue, then take a new snapshot.
+4. Call `solve_conflict` when the conflict has a suggested value. Otherwise,
+   use the owning domain tool to resolve the issue, then take a new snapshot.
 5. If the response has `error_code` `CONFLICT_API_UNAVAILABLE`, the installed
    ConfigurationDesk release has no Conflicts API. Do not retry; call
    `check_conflicts` instead.

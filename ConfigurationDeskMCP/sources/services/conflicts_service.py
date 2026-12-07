@@ -18,7 +18,7 @@ from configurationdesk_com_bridge.errors import BridgeError
 
 from sources.models.envelope_builder import tool_error_result
 from sources.services._pagination import DEFAULT_PAGE_LIMIT, paginate
-from sources.tools._responses import error_response, success_response
+from sources.tools._responses import error_response, success_response, unverified_response
 from sources.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -57,11 +57,7 @@ async def get_conflict_details(
     property_name: str | None = None,
     limit: int = DEFAULT_DETAILS_LIMIT,
 ) -> str:
-    criteria = {
-        "name": _normalize(name),
-        "context_path": _normalize(context_path),
-        "property": _normalize(property_name),
-    }
+    criteria = _criteria(name, context_path, property_name)
     if not any(criteria.values()):
         return error_response(
             "Specify at least one of name, context_path, or property to select conflicts.",
@@ -74,10 +70,7 @@ async def get_conflict_details(
         )
 
     def matches(conflict: dict[str, Any]) -> bool:
-        return all(
-            not wanted or wanted in _normalize(conflict[field])
-            for field, wanted in criteria.items()
-        )
+        return _matches(conflict, criteria)
 
     try:
         conn = get_connection()
@@ -95,16 +88,8 @@ async def get_conflict_details(
     conflicts = assign_conflict_ids(snapshot["conflicts"])
     match_count = sum(1 for conflict in conflicts if matches(conflict))
     if match_count == 0:
-        return error_response(
-            f"No conflict matches {_describe_criteria(name, context_path, property_name)} "
-            f"in the snapshot of {snapshot['creation_time_utc']} "
-            f"({len(conflicts)} conflict(s) in total).",
-            transient=False,
-            error_code="CONFLICT_NOT_FOUND",
-            next_action=(
-                "Call `get_conflicts_snapshot` to list the current conflicts. The conflict may "
-                "already be resolved."
-            ),
+        return _not_found_response(
+            _describe_criteria(name, context_path, property_name), snapshot, len(conflicts)
         )
 
     detailed = [
@@ -118,6 +103,247 @@ async def get_conflict_details(
         returned_count=len(detailed),
         truncated=len(detailed) < match_count,
         conflicts=detailed,
+    )
+
+
+async def solve_conflict(
+    conflict_id: str | None = None,
+    name: str | None = None,
+    context_path: str | None = None,
+    property_name: str | None = None,
+    value: bool | int | float | str | None = None,
+) -> str:
+    """Apply a suggested (or given) value to one conflict and verify it is resolved."""
+    criteria = _criteria(name, context_path, property_name)
+    conflict_id = (conflict_id or "").strip()
+    if not conflict_id and not any(criteria.values()):
+        return error_response(
+            "Specify conflict_id, or at least one of name, context_path, or property.",
+            transient=False,
+            error_code="INVALID_INPUT",
+            next_action=(
+                "Call `get_conflicts_snapshot` to see the conflicts, then select one by its name, "
+                "context path, or property."
+            ),
+        )
+
+    try:
+        conn = get_connection()
+        before = await dispatch(conflicts_com.read_conflicts_snapshot, conn, reconnect=False)
+        before_conflicts = assign_conflict_ids(before["conflicts"])
+
+        if conflict_id:
+            targets = [c for c in before_conflicts if c["conflict_id"] == conflict_id]
+            selection = f"conflict_id '{conflict_id}'"
+        else:
+            targets = [c for c in before_conflicts if _matches(c, criteria)]
+            selection = _describe_criteria(name, context_path, property_name)
+        if not targets:
+            return _not_found_response(selection, before, len(before_conflicts))
+        if len(targets) > 1:
+            return error_response(
+                f"{len(targets)} conflicts match {selection}; solve_conflict changes exactly one.",
+                transient=False,
+                error_code="AMBIGUOUS_CONFLICT",
+                next_action=(
+                    "Narrow the selection with context_path or property, or pass the conflict_id "
+                    "of one candidate."
+                ),
+                candidates=[_public_summary(c) for c in targets],
+            )
+
+        target = targets[0]
+        identity = _identity(target)
+        occurrence = sum(
+            1 for c in before_conflicts[: target["index"] + 1] if _identity(c) == identity
+        )
+        result = await dispatch(
+            conflicts_com.apply_conflict_value,
+            conn,
+            dict(zip(conflicts_com.IDENTITY_FIELDS, identity)),
+            occurrence,
+            lambda details: choose_value(details["suggested_values"], value),
+        )
+    except BridgeError as exc:
+        if exc.error_code == conflicts_com.CONFLICT_API_UNAVAILABLE:
+            return _api_unavailable_response(exc)
+        return tool_error_result(exc)
+    except Exception as e:
+        logger.exception("Error solving conflict")
+        return error_response(str(e), transient=False)
+
+    conflict = _public_summary(target)
+    if not result["found"]:
+        return _not_found_response(selection, before, len(before_conflicts))
+    if not result["applied"]:
+        details = _details_only(result)
+        if "apply_error" in result:
+            return error_response(
+                f"ConfigurationDesk rejected the value: {result['apply_error']}",
+                transient=False,
+                error_code="APPLY_FAILED",
+                next_action=(
+                    "Do NOT retry with the same value. Review the conflict details, then choose "
+                    "another suggested value or resolve the conflict with the owning domain tool."
+                ),
+                conflict=conflict,
+                attempted_value=result["attempted_value"],
+                details=details,
+            )
+        return error_response(
+            result["reason"],
+            transient=False,
+            error_code="NO_SUGGESTED_VALUE",
+            next_action=(
+                "Do NOT retry. Use the conflict details (affected object, property, additional "
+                "details, description) to resolve the conflict with the owning domain tool. If "
+                "no tool can resolve it, tell the user why the conflict cannot be solved "
+                "automatically."
+            ),
+            conflict=conflict,
+            details=details,
+        )
+
+    applied = {
+        "conflict": conflict,
+        "previous_value": result["current_value"],
+        "applied_value": result["applied_value"],
+    }
+    try:
+        after = await dispatch(conflicts_com.read_conflicts_snapshot, conn, reconnect=False)
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("Error verifying solved conflict")
+        return unverified_response(
+            message=(
+                "The value was applied, but the follow-up conflicts snapshot failed, so the "
+                "result could not be verified."
+            ),
+            verification_error=str(exc),
+            next_action="Call `get_conflicts_snapshot` to check whether the conflict is gone.",
+            **applied,
+        )
+
+    after_conflicts = assign_conflict_ids(after["conflicts"])
+    before_counts = Counter(_identity(c) for c in before_conflicts)
+    after_counts = Counter(_identity(c) for c in after_conflicts)
+    resolved = after_counts[identity] < before_counts[identity]
+    new_conflicts = _added(after_conflicts, before_counts)
+    other_resolved = sum((before_counts - after_counts).values()) - (1 if resolved else 0)
+    outcome = {
+        **applied,
+        "snapshot_time_utc": after["creation_time_utc"],
+        "remaining_count": len(after_conflicts),
+        "other_resolved_count": other_resolved,
+        "new_conflicts": [_public_summary(c) for c in new_conflicts],
+    }
+    if not resolved:
+        return error_response(
+            "The value was applied, but the conflict is still reported.",
+            transient=False,
+            error_code="CONFLICT_NOT_RESOLVED",
+            next_action=(
+                "Do NOT apply the same value again. Call `get_conflict_details` for this conflict "
+                "and choose another fix; call `undo` if the applied change should be reverted."
+            ),
+            **outcome,
+        )
+    return success_response(message="Conflict resolved.", verified=True, **outcome)
+
+
+_RATING_PRIORITY = {"Preferred": 0, "Acceptable": 1}
+
+
+def choose_value(
+    suggestions: list[dict[str, Any]], value: bool | int | float | str | None
+) -> dict[str, Any]:
+    """Pick what to apply: the given value, or the best suggestion that is not rated Avoid."""
+    if value is not None:
+        for index, suggestion in enumerate(suggestions):
+            if _same_value(suggestion["value"], value):
+                return {"suggestion_index": index}
+        return {"value": value}
+
+    usable = [
+        (_RATING_PRIORITY.get(s["rating"], len(_RATING_PRIORITY)), index)
+        for index, s in enumerate(suggestions)
+        if s["rating"] != "Avoid"
+    ]
+    if usable:
+        return {"suggestion_index": min(usable)[1]}
+    if suggestions:
+        return {
+            "reason": (
+                "The conflict only has suggested values rated 'Avoid'; none is applied "
+                "automatically. Pass one explicitly as value only if the user accepts it."
+            )
+        }
+    return {"reason": "The conflict has no suggested value."}
+
+
+def _same_value(suggested: Any, wanted: bool | int | float | str) -> bool:
+    if isinstance(suggested, dict):
+        names = {_normalize(suggested.get("name")), _normalize(suggested.get("path"))}
+        return _normalize(wanted) in names
+    if isinstance(wanted, str) or isinstance(suggested, str):
+        return _normalize(suggested) == _normalize(wanted)
+    if isinstance(wanted, bool) != isinstance(suggested, bool):
+        return False
+    return suggested == wanted
+
+
+def _identity(conflict: dict[str, Any]) -> tuple[Any, ...]:
+    return tuple(conflict[field] for field in conflicts_com.IDENTITY_FIELDS)
+
+
+def _added(
+    after_conflicts: list[dict[str, Any]], before_counts: Counter[tuple[Any, ...]]
+) -> list[dict[str, Any]]:
+    remaining = Counter(before_counts)
+    added = []
+    for conflict in after_conflicts:
+        identity = _identity(conflict)
+        if remaining[identity] > 0:
+            remaining[identity] -= 1
+        else:
+            added.append(conflict)
+    return added
+
+
+def _public_summary(conflict: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in conflict.items() if k not in ("index", "details")}
+
+
+def _details_only(result: dict[str, Any]) -> dict[str, Any]:
+    skip = {"found", "applied", "reason", "apply_error", "attempted_value", "applied_value"}
+    return {k: v for k, v in result.items() if k not in skip}
+
+
+def _not_found_response(selection: str, snapshot: dict[str, Any], total: int) -> str:
+    return error_response(
+        f"No conflict matches {selection} in the snapshot of {snapshot['creation_time_utc']} "
+        f"({total} conflict(s) in total).",
+        transient=False,
+        error_code="CONFLICT_NOT_FOUND",
+        next_action=(
+            "Call `get_conflicts_snapshot` to list the current conflicts. The conflict may "
+            "already be resolved."
+        ),
+    )
+
+
+def _criteria(
+    name: str | None, context_path: str | None, property_name: str | None
+) -> dict[str, str]:
+    return {
+        "name": _normalize(name),
+        "context_path": _normalize(context_path),
+        "property": _normalize(property_name),
+    }
+
+
+def _matches(conflict: dict[str, Any], criteria: dict[str, str]) -> bool:
+    return all(
+        not wanted or wanted in _normalize(conflict[field]) for field, wanted in criteria.items()
     )
 
 

@@ -79,6 +79,58 @@ def read_conflicts_snapshot(
     return {"creation_time_utc": _utc_iso(snapshot.CreationTimeUtc), "conflicts": conflicts}
 
 
+IDENTITY_FIELDS = ("type", "context_set", "context_path", "property")
+
+
+def apply_conflict_value(
+    connection,
+    identity: dict[str, Any],
+    occurrence: int,
+    choose: Callable[[dict[str, Any]], dict[str, Any]],
+) -> dict[str, Any]:
+    """Apply a value to the *occurrence*-th conflicting setting matching *identity*.
+
+    The setting is located in a fresh snapshot by its identity fields rather than
+    by index, because indexes shift between snapshots. *choose* receives the
+    setting's details and returns ``{"suggestion_index": i}``, ``{"value": v}``,
+    or ``{"reason": ...}`` to skip applying.
+    """
+    snapshot = _conflict_manager(connection).GetConflictsSnapshot()
+    seen = 0
+    for setting in _items(snapshot.ConflictingSettings):
+        summary = _read_conflict_summary(setting, 0)
+        if any(summary[field] != identity[field] for field in IDENTITY_FIELDS):
+            continue
+        seen += 1
+        if seen != occurrence:
+            continue
+
+        details = _read_conflict_details(setting)
+        choice = choose(details)
+        if "suggestion_index" in choice:
+            suggestion = setting.SuggestedValues.Item(choice["suggestion_index"])
+            raw_value = suggestion.Value
+            applied = details["suggested_values"][choice["suggestion_index"]]
+        elif "value" in choice:
+            raw_value = choice["value"]
+            applied = {"value": raw_value, "value_type": "", "rating": ""}
+        else:
+            return {"found": True, "applied": False, "reason": choice.get("reason", ""), **details}
+
+        try:
+            setting.Apply(raw_value)
+        except Exception as exc:  # noqa: BLE001
+            return {
+                "found": True,
+                "applied": False,
+                "apply_error": _com_message(exc),
+                "attempted_value": applied,
+                **details,
+            }
+        return {"found": True, "applied": True, "applied_value": applied, **details}
+    return {"found": False, "applied": False}
+
+
 def _conflict_manager(connection) -> Any:
     try:
         return connection.active.ConflictManager
@@ -146,9 +198,17 @@ def _describe_object(obj: Any) -> dict[str, Any] | None:
         return None
     return {
         "name": _safe(lambda: obj.Name) or "",
+        "role": _object_role(obj),
         "type": _object_type(obj),
         "path": _object_path(obj),
     }
+
+
+def _object_role(obj: Any) -> str:
+    # The first role is the most specific one, e.g. ['Task', 'TaskBase', 'XPathNode'].
+    roles = _safe(lambda: obj.Roles)
+    first = _safe(lambda: next(_items(roles), None)) if roles is not None else None
+    return str(first or "")
 
 
 def _object_type(obj: Any) -> str:

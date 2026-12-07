@@ -14,7 +14,7 @@ from sources.services import conflicts_service
 
 from tests.domains.conftest import run_ok, run_raw
 
-COVERS = ("get_conflicts_snapshot", "get_conflict_details")
+COVERS = ("get_conflicts_snapshot", "get_conflict_details", "solve_conflict")
 
 
 class _ComCollection:
@@ -233,7 +233,12 @@ def test_conflict_ids_survive_index_shifts_and_disambiguate_duplicates():
 
 def _cycle_time_conflict():
     bus_config = _ComObject(Name="CAN1", Type=SimpleNamespace(Name="BusConfiguration"), Parent=None)
-    frame = _ComObject(Name="Frame1", Type=SimpleNamespace(Name="BusFrame"), Parent=bus_config)
+    frame = _ComObject(
+        Name="Frame1",
+        Roles=_ComCollection(["BusFrame", "XPathNode"]),
+        Type=SimpleNamespace(Name="BusFrame"),
+        Parent=bus_config,
+    )
     return _com_setting(
         "Frame: Invalid cycle time",
         severity=1,
@@ -269,6 +274,7 @@ def test_get_conflict_details_selects_by_visible_fields(fake_bridge, monkeypatch
     assert conflict["property"] == "Cycle time"
     assert conflict["affected_object"] == {
         "name": "Frame1",
+        "role": "BusFrame",
         "type": "BusFrame",
         "path": "CAN1/Frame1",
     }
@@ -328,3 +334,179 @@ def test_get_conflict_details_requires_a_selector(fake_bridge):
 
     assert payload["success"] is False
     assert payload["error_code"] == "INVALID_INPUT"
+
+
+class _LiveManager:
+    """Fake ConflictManager whose snapshots reflect values applied to its settings."""
+
+    def __init__(self, settings):
+        self.settings = list(settings)
+        self.applied = []
+
+    def GetConflictsSnapshot(self):
+        return SimpleNamespace(
+            CreationTimeUtc=datetime(2026, 12, 4, 12, 0, tzinfo=timezone.utc),
+            ConflictingSettings=_ComCollection(list(self.settings)),
+        )
+
+    def GetConflictDescription(self, conflict_type):
+        raise RuntimeError(f"Unknown conflict type '{conflict_type}'.")
+
+    def make_applicable(self, setting, *, resolves=True, creates=(), error=None):
+        def apply(value):
+            if error:
+                raise RuntimeError(error)
+            self.applied.append(value)
+            if resolves:
+                self.settings.remove(setting)
+            self.settings.extend(creates)
+
+        setting.Apply = apply
+        return setting
+
+
+def test_solve_conflict_applies_best_rated_suggestion_and_reports_new_conflicts(
+    fake_bridge, monkeypatch
+):
+    manager = _LiveManager([])
+    caused = _com_setting(
+        "Frame: Cycle time exceeds deadline", severity=1, context_path="CAN1/Frame1"
+    )
+    conflict = manager.make_applicable(
+        _com_setting(
+            "Frame: Invalid cycle time",
+            context_path="CAN1/Frame1",
+            property_name="Cycle time",
+            value=0.0,
+            suggested_values=(_suggestion(5.0, 3), _suggestion(1.0, 2), _suggestion(0.01, 1)),
+        ),
+        creates=(caused,),
+    )
+    manager.settings = [_com_setting("Unrelated"), conflict]
+    _use_com(monkeypatch, manager)
+
+    payload = run_ok(conflicts_service.solve_conflict(name="invalid cycle"))
+
+    assert manager.applied == [0.01]
+    assert payload["verified"] is True
+    assert payload["previous_value"] == 0.0
+    assert payload["applied_value"] == {
+        "value": 0.01,
+        "value_type": "Double",
+        "rating": "Preferred",
+    }
+    assert payload["conflict"]["name"] == "Frame: Invalid cycle time"
+    assert [c["name"] for c in payload["new_conflicts"]] == ["Frame: Cycle time exceeds deadline"]
+    assert payload["remaining_count"] == 2
+    assert payload["other_resolved_count"] == 0
+
+
+def test_solve_conflict_never_applies_avoid_suggestions_automatically(fake_bridge, monkeypatch):
+    manager = _LiveManager([])
+    manager.settings = [
+        manager.make_applicable(
+            _com_setting("Bad", property_name="P", suggested_values=(_suggestion(1.0, 3),))
+        )
+    ]
+    _use_com(monkeypatch, manager)
+
+    payload = run_raw(conflicts_service.solve_conflict(name="bad"))
+
+    assert manager.applied == []
+    assert payload["error_code"] == "NO_SUGGESTED_VALUE"
+    assert "Avoid" in payload["error"]
+    assert payload["details"]["suggested_values"][0]["rating"] == "Avoid"
+
+
+def test_solve_conflict_without_suggestion_returns_details_to_solve_it_otherwise(
+    fake_bridge, monkeypatch
+):
+    manager = _LiveManager(
+        [_com_setting("Executable application: No processing unit application defined")]
+    )
+    _use_com(monkeypatch, manager)
+
+    payload = run_raw(conflicts_service.solve_conflict(name="processing unit"))
+
+    assert payload["success"] is False
+    assert payload["error_code"] == "NO_SUGGESTED_VALUE"
+    assert payload["retryable"] is False
+    assert "owning domain tool" in payload["next_action"]
+    assert payload["details"]["affected_object"] is None
+    assert "description_error" not in payload["details"]
+
+
+def test_solve_conflict_applies_explicit_value(fake_bridge, monkeypatch):
+    manager = _LiveManager([])
+    suggested = manager.make_applicable(
+        _com_setting(
+            "A", context_path="x", property_name="P", suggested_values=(_suggestion(1.0, 3),)
+        )
+    )
+    free = manager.make_applicable(_com_setting("B", context_path="y", property_name="Q"))
+    manager.settings = [suggested, free]
+    _use_com(monkeypatch, manager)
+
+    run_ok(conflicts_service.solve_conflict(context_path="x", value=1.0))
+    run_ok(conflicts_service.solve_conflict(context_path="y", value="CAN 1"))
+
+    assert manager.applied == [1.0, "CAN 1"]
+
+
+def test_solve_conflict_selects_by_conflict_id(fake_bridge, monkeypatch):
+    manager = _LiveManager([])
+    first = manager.make_applicable(_com_setting("A", context_path="x"))
+    second = manager.make_applicable(_com_setting("A", context_path="x"))
+    manager.settings = [first, second]
+    _use_com(monkeypatch, manager)
+    ids = [
+        c["conflict_id"] for c in run_ok(conflicts_service.get_conflicts_snapshot())["conflicts"]
+    ]
+
+    payload = run_ok(conflicts_service.solve_conflict(conflict_id=ids[1], value=1))
+
+    assert manager.settings == [first]
+    assert payload["remaining_count"] == 1
+
+
+def test_solve_conflict_reports_conflict_that_remains(fake_bridge, monkeypatch):
+    manager = _LiveManager([])
+    manager.settings = [
+        manager.make_applicable(
+            _com_setting("A", suggested_values=(_suggestion(1.0, 1),)), resolves=False
+        )
+    ]
+    _use_com(monkeypatch, manager)
+
+    payload = run_raw(conflicts_service.solve_conflict(name="A"))
+
+    assert manager.applied == [1.0]
+    assert payload["error_code"] == "CONFLICT_NOT_RESOLVED"
+    assert "undo" in payload["next_action"]
+
+
+def test_solve_conflict_reports_rejected_value(fake_bridge, monkeypatch):
+    manager = _LiveManager([])
+    manager.settings = [
+        manager.make_applicable(
+            _com_setting("A", suggested_values=(_suggestion(1.0, 1),)), error="Value out of range"
+        )
+    ]
+    _use_com(monkeypatch, manager)
+
+    payload = run_raw(conflicts_service.solve_conflict(name="A"))
+
+    assert payload["error_code"] == "APPLY_FAILED"
+    assert "Value out of range" in payload["error"]
+
+
+def test_solve_conflict_requires_exactly_one_match(fake_bridge, monkeypatch):
+    manager = _LiveManager(
+        [_com_setting("Frame: Invalid cycle time", context_path=path) for path in ("A/1", "A/2")]
+    )
+    _use_com(monkeypatch, manager)
+
+    payload = run_raw(conflicts_service.solve_conflict(name="invalid cycle"))
+
+    assert payload["error_code"] == "AMBIGUOUS_CONFLICT"
+    assert [c["context_path"] for c in payload["candidates"]] == ["A/1", "A/2"]

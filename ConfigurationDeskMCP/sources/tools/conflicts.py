@@ -5,6 +5,7 @@ from typing import Annotated
 
 from pydantic import Field
 
+from sources.models.property_values import StrictPropertyValue
 from sources.server.app import mcp
 from sources.server.preconditions import with_preconditions
 from sources.services._pagination import DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT
@@ -60,7 +61,7 @@ async def get_conflicts_snapshot(
         "(ConfigurationDesk 2026-B or later). Select conflicts the way the user sees them in the "
         "Conflicts Viewer: by name, context_path, and/or property (each a case-insensitive "
         "partial match; at least one is required). Every matching conflict is returned with its "
-        "summary plus affected_object (name, type, path), current_value, value_type, "
+        "summary plus affected_object (name, role such as 'Task', type, path), current_value, value_type, "
         "additional_details, suggested_values (value, value_type, rating Preferred/Acceptable/"
         "Avoid), and description. match_count is the total number of matches; truncated=true "
         "means more matched than limit. If error_code is CONFLICT_NOT_FOUND, call "
@@ -106,3 +107,69 @@ async def get_conflict_details(
     ] = svc.DEFAULT_DETAILS_LIMIT,
 ) -> str:
     return await svc.get_conflict_details(name, context_path, property, limit)
+
+
+@mcp.tool(
+    name="solve_conflict",
+    description=(
+        "Solve one conflict through the ConfigurationDesk Conflicts API (ConfigurationDesk "
+        "2026-B or later) by applying a value to its conflicting setting. Select the conflict "
+        "the way the user sees it: by name, context_path, and/or property (case-insensitive "
+        "partial matches that must identify exactly one conflict), or by conflict_id from "
+        "get_conflicts_snapshot / get_conflict_details. Without value, the best suggested value "
+        "is applied (Preferred before Acceptable); suggestions rated Avoid are never applied "
+        "automatically. With value, that value is applied. A new snapshot then verifies the "
+        "result: success=true and verified=true mean the conflict is gone; new_conflicts lists "
+        "conflicts the change caused. Error codes: NO_SUGGESTED_VALUE (nothing was changed; use "
+        "the returned details to fix the conflict with the owning domain tool, or tell the user "
+        "it cannot be solved automatically), AMBIGUOUS_CONFLICT (narrow the selection), "
+        "CONFLICT_NOT_FOUND, APPLY_FAILED, CONFLICT_NOT_RESOLVED (the value was applied but the "
+        "conflict remains; do not apply it again). If error_code is CONFLICT_API_UNAVAILABLE, "
+        "do NOT retry."
+    ),
+    annotations={
+        "readOnlyHint": False,
+        "destructiveHint": False,
+        "idempotentHint": False,
+        "openWorldHint": False,
+    },
+)
+@with_preconditions("connection", "project", "application")
+async def solve_conflict(
+    name: Annotated[
+        str | None,
+        Field(
+            description=(
+                "Part of the conflict name as shown in the Conflicts Viewer, e.g. "
+                "'Invalid cycle time'."
+            ),
+        ),
+    ] = None,
+    context_path: Annotated[
+        str | None,
+        Field(description="Part of the conflict's context path, e.g. 'CAN1/Frame1'."),
+    ] = None,
+    property: Annotated[
+        str | None,
+        Field(description="Part of the affected property or relation name, e.g. 'Cycle time'."),
+    ] = None,
+    conflict_id: Annotated[
+        str | None,
+        Field(
+            description=(
+                "Internal conflict_id from get_conflicts_snapshot or get_conflict_details. Use it "
+                "instead of name/context_path/property when it is already known."
+            ),
+        ),
+    ] = None,
+    value: Annotated[
+        StrictPropertyValue | None,
+        Field(
+            description=(
+                "Value to apply, e.g. 0.01 or 'CAN 1'. Omit to apply the best suggested value. "
+                "Pass a value rated Avoid only when the user explicitly accepts it."
+            ),
+        ),
+    ] = None,
+) -> str:
+    return await svc.solve_conflict(conflict_id, name, context_path, property, value)
