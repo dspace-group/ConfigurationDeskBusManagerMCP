@@ -80,6 +80,7 @@
     "set_io_function_block_property",
     "set_matrix_element_property",
     "set_project_root",
+    "solve_all_conflicts",
     "solve_conflict",
     "start_configurationdesk",
     "stop_configurationdesk",

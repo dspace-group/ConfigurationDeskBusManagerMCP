@@ -195,3 +195,45 @@ async def solve_conflict(
     ] = None,
 ) -> str:
     return await svc.solve_conflict(conflict_id, name, context_path, property, value)
+
+
+@mcp.tool(
+    name="solve_all_conflicts",
+    description=(
+        "Solve all conflicts that have an applicable suggested value through the "
+        "ConfigurationDesk Conflicts API (ConfigurationDesk 2026-B or later), including "
+        "conflicts created by earlier changes in the same run. Each conflict is attempted at "
+        "most once; the best suggestion (Preferred before Acceptable) is applied, never one "
+        "rated Avoid, without a value, or unreadable, and never one that restores a value this "
+        "run already replaced (that would bring an earlier conflict back). After every change a "
+        "new snapshot verifies the result. Stops when no applicable suggestion is left or after "
+        "max_changes changes. Returns solved (previous and applied value per conflict), "
+        "created_during_run, and unsolved with reason_code: NO_SUGGESTED_VALUE (follow "
+        "next_action: description first, then the documented remedy, then solve_conflict with an "
+        "explicit value or the owning domain tool, or tell the user), WOULD_UNDO_CHANGE "
+        "(trade-off; explain it to the user), APPLY_FAILED. Some conflicts may stay unsolved; "
+        "that is an expected result, not an error. If error_code is CONFLICT_API_UNAVAILABLE, "
+        "do NOT retry: call check_conflicts instead." + _PRESENTATION_RULES
+    ),
+    annotations={
+        "readOnlyHint": False,
+        "destructiveHint": False,
+        "idempotentHint": False,
+        "openWorldHint": False,
+    },
+)
+@with_preconditions("connection", "project", "application")
+async def solve_all_conflicts(
+    max_changes: Annotated[
+        int,
+        Field(
+            ge=1,
+            le=svc.MAX_MAX_CHANGES,
+            description=(
+                f"Maximum number of values to apply in this run. Defaults to "
+                f"{svc.DEFAULT_MAX_CHANGES}; maximum {svc.MAX_MAX_CHANGES}."
+            ),
+        ),
+    ] = svc.DEFAULT_MAX_CHANGES,
+) -> str:
+    return await svc.solve_all_conflicts(max_changes)

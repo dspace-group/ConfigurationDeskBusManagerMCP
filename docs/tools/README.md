@@ -15,7 +15,7 @@ For ConfigurationDesk product concepts, use the documentation delivered with you
 3. Use the domain pages below to choose tools by outcome.
 4. Check `success`, `verified`, `error_code`, `recovery_hint`, and `next_action`on every response.
 
-The server exposes 84 tools across the 13 domains below.
+The server exposes 85 tools across the 13 domains below.
 
 ## Domain Index
 
@@ -32,7 +32,7 @@ The server exposes 84 tools across the 13 domains below.
 | [Bus Access](bus-access-mcp-tools.md) | 11 | Bus I/O blocks, bus access, channel assignment |
 | [Build Management](build-management-mcp-tools.md) | 2 | Conflict-checked build and result discovery |
 | [Working Views and Conflicts](working-view-mcp-tools.md) | 6 | Working-view files and conflict reporting |
-| [Conflicts](conflicts-mcp-tools.md) | 3 | Conflict snapshots, conflict details, and solving conflicts through the Conflicts API (ConfigurationDesk 2026-B or later) |
+| [Conflicts](conflicts-mcp-tools.md) | 4 | Conflict snapshots, conflict details, and solving one or all conflicts through the Conflicts API (ConfigurationDesk 2026-B or later) |
 | I/O Functions | 3 | `list_io_function_block_types`, `add_io_function_block`, and `connect_function_block_port_to_model_port` |
 
 ## Response Contract

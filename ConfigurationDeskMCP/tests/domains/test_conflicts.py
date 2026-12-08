@@ -14,7 +14,7 @@ from sources.services import conflicts_service
 
 from tests.domains.conftest import run_ok, run_raw
 
-COVERS = ("get_conflicts_snapshot", "get_conflict_details", "solve_conflict")
+COVERS = ("get_conflicts_snapshot", "get_conflict_details", "solve_conflict", "solve_all_conflicts")
 
 
 class _ComCollection:
@@ -795,3 +795,87 @@ def test_solve_conflict_asks_to_solve_new_conflicts_but_flags_flip_flops(fake_br
     assert "new_conflicts" in payload["next_action"]
     assert "would_undo_this_change" in payload["next_action"]
     assert "details" not in flip_flop
+
+
+def test_solve_all_conflicts_follows_chains_and_reports_unsolved(fake_bridge, monkeypatch):
+    manager = _LiveManager([])
+    follow_up = manager.make_applicable(
+        _com_setting(
+            "Task: Follow-up",
+            severity=1,
+            context_path="M1/Task (2)",
+            property_name="Priority",
+            value=1,
+            suggested_values=(_suggestion(2, 1, "System.Int32"),),
+        )
+    )
+    flip_flop = manager.make_applicable(
+        _com_setting(
+            "Task: Unfavorable bus monitoring configuration for an aperiodic task",
+            severity=1,
+            context_path="Combi/Task (1)",
+            property_name="Bus monitoring",
+            value=True,
+            suggested_values=(_suggestion(False, 1, "System.Boolean"),),
+        )
+    )
+    error = manager.make_applicable(
+        _com_setting(
+            "Application process: Invalid number of Bus monitoring tasks",
+            context_path="Combi/Task (1)",
+            property_name="Bus monitoring",
+            value=False,
+            suggested_values=(_suggestion(True, 1, "System.Boolean"),),
+        ),
+        creates=(flip_flop, follow_up),
+    )
+    manual = _com_setting("Task: No event assigned", context_path="M1/Task (3)")
+    rejected = manager.make_applicable(
+        _com_setting(
+            "Task: Rejected",
+            context_path="M1/Task (4)",
+            property_name="Priority",
+            suggested_values=(_suggestion(5, 1, "System.Int32"),),
+        ),
+        error="Value out of range",
+    )
+    manager.settings = [error, manual, rejected]
+    _use_com(monkeypatch, manager)
+
+    payload = run_ok(conflicts_service.solve_all_conflicts())
+
+    assert manager.applied == [True, 2]
+    assert [s["conflict"]["name"] for s in payload["solved"]] == [
+        "Application process: Invalid number of Bus monitoring tasks",
+        "Task: Follow-up",
+    ]
+    assert payload["changes_applied"] == 2
+    assert payload["initial_count"] == 3
+    assert payload["remaining_count"] == 3
+    reasons = {u["name"]: u["reason_code"] for u in payload["unsolved"]}
+    assert reasons == {
+        "Task: No event assigned": "NO_SUGGESTED_VALUE",
+        "Task: Rejected": "APPLY_FAILED",
+        "Task: Unfavorable bus monitoring configuration for an aperiodic task": "WOULD_UNDO_CHANGE",
+    }
+    assert {c["name"] for c in payload["created_during_run"]} == {
+        "Task: Unfavorable bus monitoring configuration for an aperiodic task"
+    }
+    assert all("conflict_id" in u for u in payload["unsolved"])
+
+
+def test_solve_all_conflicts_stops_at_max_changes(fake_bridge, monkeypatch):
+    manager = _LiveManager([])
+    manager.settings = [
+        manager.make_applicable(
+            _com_setting(f"C{i}", context_path=f"p{i}", suggested_values=(_suggestion(1, 1),))
+        )
+        for i in range(3)
+    ]
+    _use_com(monkeypatch, manager)
+
+    payload = run_ok(conflicts_service.solve_all_conflicts(max_changes=2))
+
+    assert payload["changes_applied"] == 2
+    assert payload["max_changes_reached"] is True
+    assert payload["remaining_count"] == 1

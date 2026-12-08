@@ -399,14 +399,17 @@ CONFLICT_API_UNAVAILABLE (ConfigurationDesk older than 2026-B), call `check_conf
 instead and use the common fixes in Step 3.
 
 ## Step 2 — Solve conflicts with suggested values
-For each conflict with suggested_value_count > 0, call `solve_conflict` with its name,
-context_path, and property. If the response lists new_conflicts, solve those next the
+Call `solve_all_conflicts`. It applies every applicable suggestion, including those of
+conflicts created along the way, and never undoes its own changes. (To solve a single
+conflict, call `solve_conflict` with its name, context_path, and property.) For a
+`solve_conflict` response that lists new_conflicts, solve those next the
 same way, except entries with would_undo_this_change=true (their suggestion would bring
 the solved conflict back): report that trade-off to the user instead. Never solve the
 same conflict twice in one run.
 
 ## Step 3 — Solve conflicts without a usable suggestion
-When `solve_conflict` returns NO_SUGGESTED_VALUE:
+For each unsolved conflict with reason_code NO_SUGGESTED_VALUE (or a `solve_conflict`
+NO_SUGGESTED_VALUE response):
 1. Read details.description first. If it is empty, look up the remedy: if a dSPACE
    documentation tool is available, search the "ConfigurationDesk Conflicts"
    documentation for the conflict name and read its "Remedy" section. Otherwise use

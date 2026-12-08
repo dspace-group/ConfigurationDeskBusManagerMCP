@@ -536,3 +536,191 @@ def _api_unavailable_response(exc: BridgeError) -> str:
             "XML export supported by older ConfigurationDesk releases."
         ),
     )
+
+
+DEFAULT_MAX_CHANGES = 50
+MAX_MAX_CHANGES = 200
+_SOLVE_ALL_DETAILS = 500
+
+
+async def solve_all_conflicts(max_changes: int = DEFAULT_MAX_CHANGES) -> str:
+    """Apply suggested values until no conflict with an applicable suggestion is left.
+
+    Conflicts created by earlier changes are picked up in later rounds. Loops are
+    prevented by attempting each conflict at most once and by never applying a
+    suggestion that restores a value this run already replaced.
+    """
+    conn = get_connection()
+    attempted: set[str] = set()
+    original_values: dict[tuple[str, str], Any] = {}
+    skipped_undo: dict[str, dict[str, Any]] = {}
+    failures: dict[str, dict[str, Any]] = {}
+    solved: list[dict[str, Any]] = []
+    changes = 0
+
+    async def snapshot() -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        raw = await dispatch(
+            conflicts_com.read_conflicts_snapshot,
+            conn,
+            lambda c: c["suggested_value_count"] > 0,
+            _SOLVE_ALL_DETAILS,
+            reconnect=False,
+        )
+        return raw, assign_conflict_ids(raw["conflicts"])
+
+    try:
+        first, current = await snapshot()
+        initial = current
+        while changes < max_changes:
+            target = _next_solve_all_target(current, attempted, original_values, skipped_undo)
+            if target is None:
+                break
+            conflict, suggestion = target
+            attempted.add(conflict["conflict_id"])
+            identity = _identity(conflict)
+            occurrence = sum(
+                1 for c in current[: conflict["index"] + 1] if _identity(c) == identity
+            )
+            result = await dispatch(
+                conflicts_com.apply_conflict_value,
+                conn,
+                dict(zip(conflicts_com.IDENTITY_FIELDS, identity)),
+                occurrence,
+                lambda details: choose_value(details["suggested_values"], None, details),
+            )
+            if not result.get("applied"):
+                failures[conflict["conflict_id"]] = {
+                    "conflict": _public_summary(conflict),
+                    "reason": result.get("apply_error") or result.get("reason") or "not found",
+                }
+                _, current = await snapshot()
+                continue
+
+            changes += 1
+            key = (conflict["context_path"], conflict["property"])
+            original_values.setdefault(key, result["current_value"])
+            before_counts = Counter(_identity(c) for c in current)
+            _, current = await snapshot()
+            after_counts = Counter(_identity(c) for c in current)
+            entry = {
+                "conflict": _public_summary(conflict),
+                "previous_value": result["current_value"],
+                "applied_value": result["applied_value"],
+            }
+            if after_counts[identity] < before_counts[identity]:
+                solved.append(entry)
+            else:
+                failures[conflict["conflict_id"]] = {
+                    **entry,
+                    "reason": "The value was applied, but the conflict is still reported.",
+                }
+    except BridgeError as exc:
+        if exc.error_code == conflicts_com.CONFLICT_API_UNAVAILABLE:
+            return _api_unavailable_response(exc)
+        if not solved and not failures:
+            return tool_error_result(exc)
+        return _partial_solve_all_response(str(exc), solved, failures)
+    except Exception as e:
+        logger.exception("Error solving all conflicts")
+        if not solved and not failures:
+            return error_response(str(e), transient=False)
+        return _partial_solve_all_response(str(e), solved, failures)
+
+    initial_counts = Counter(_identity(c) for c in initial)
+    unsolved = [_unsolved_entry(c, skipped_undo, failures) for c in current]
+    created = [_public_summary(c) for c in _added(current, initial_counts)]
+    without_suggestion = sum(1 for u in unsolved if u["reason_code"] == "NO_SUGGESTED_VALUE")
+    next_action = (
+        "Report the result to the user grouped by context set. "
+        + (
+            f"For the {without_suggestion} conflict(s) with reason_code NO_SUGGESTED_VALUE, "
+            "read each conflict's description (get_conflict_details) and, if it is empty, look "
+            "up its remedy in the 'ConfigurationDesk Conflicts' documentation; carry it out with "
+            "`solve_conflict` and an explicit value or the owning domain tool, or tell the user "
+            "the remedy. "
+            if without_suggestion
+            else ""
+        )
+        + "Conflicts with reason_code WOULD_UNDO_CHANGE are trade-offs: explain them to the user "
+        "instead of applying their suggestion."
+    )
+    return success_response(
+        message=(
+            f"Applied {changes} change(s); {len(solved)} conflict(s) solved, "
+            f"{len(current)} remaining."
+        ),
+        verified=True,
+        snapshot_time_utc_before=first["creation_time_utc"],
+        initial_count=len(initial),
+        remaining_count=len(current),
+        changes_applied=changes,
+        max_changes_reached=changes >= max_changes,
+        solved=solved,
+        created_during_run=created,
+        unsolved=unsolved,
+        next_action=next_action,
+    )
+
+
+def _next_solve_all_target(
+    conflicts: list[dict[str, Any]],
+    attempted: set[str],
+    original_values: dict[tuple[str, str], Any],
+    skipped_undo: dict[str, dict[str, Any]],
+) -> tuple[dict[str, Any], dict[str, Any]] | None:
+    """Return the first not-yet-attempted conflict with an applicable suggestion."""
+    for conflict in conflicts:
+        details = conflict.get("details")
+        if conflict["conflict_id"] in attempted or details is None:
+            continue
+        choice = choose_value(details["suggested_values"], None, details)
+        if "suggestion_index" not in choice:
+            continue
+        suggestion = details["suggested_values"][choice["suggestion_index"]]
+        key = (conflict["context_path"], conflict["property"])
+        if key in original_values and suggestion["value"] == original_values[key]:
+            skipped_undo[conflict["conflict_id"]] = suggestion
+            continue
+        return conflict, suggestion
+    return None
+
+
+def _unsolved_entry(
+    conflict: dict[str, Any],
+    skipped_undo: dict[str, dict[str, Any]],
+    failures: dict[str, dict[str, Any]],
+) -> dict[str, Any]:
+    entry = _public_summary(conflict)
+    conflict_id = conflict["conflict_id"]
+    if conflict_id in skipped_undo:
+        entry["reason_code"] = "WOULD_UNDO_CHANGE"
+        entry["reason"] = (
+            "Its suggestion restores a value this run replaced to solve another conflict."
+        )
+    elif conflict_id in failures:
+        entry["reason_code"] = "APPLY_FAILED"
+        entry["reason"] = failures[conflict_id]["reason"]
+    elif "details" in conflict:
+        choice = choose_value(conflict["details"]["suggested_values"], None, conflict["details"])
+        entry["reason_code"] = "NO_SUGGESTED_VALUE"
+        entry["reason"] = choice.get("reason", "")
+    else:
+        entry["reason_code"] = "NO_SUGGESTED_VALUE"
+        entry["reason"] = "The conflict has no suggested value."
+    return entry
+
+
+def _partial_solve_all_response(
+    message: str, solved: list[dict[str, Any]], failures: dict[str, dict[str, Any]]
+) -> str:
+    return error_response(
+        f"solve_all_conflicts stopped after an error: {message}",
+        transient=False,
+        error_code="SOLVE_ALL_INTERRUPTED",
+        next_action=(
+            "Changes listed in solved were applied. Call `get_conflicts_snapshot` to see the "
+            "current state before continuing."
+        ),
+        solved=solved,
+        failed=list(failures.values()),
+    )

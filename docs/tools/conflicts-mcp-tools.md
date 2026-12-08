@@ -15,6 +15,7 @@ through the XML export and remains supported.
 | `get_conflicts_snapshot` | Take a conflicts snapshot: creation time, total count, counts per severity, and a page of conflict summaries. | Read-only; paginated with `offset` and `limit`. |
 | `get_conflict_details` | Read the details of conflicts selected by name, context path, or property. | Read-only; returns at most `limit` matches (default 20, maximum 100). |
 | `solve_conflict` | Apply a suggested or given value to one conflict and verify the result. | Changes project state; never applies a suggestion rated `Avoid` automatically. |
+| `solve_all_conflicts` | Solve every conflict that has an applicable suggestion, including conflicts created along the way. | Changes project state; bounded by `max_changes` (default 50). |
 
 ## Snapshot Response
 
@@ -107,6 +108,34 @@ to see the current conflicts.
 | `CONFLICT_NOT_RESOLVED` | The value was applied, but the conflict is still reported. Do not apply the same value again; use `undo` to revert it if needed. |
 | `CONFLICT_NOT_FOUND` | The conflict is not in the current snapshot; it may already be resolved. |
 | `verified=false` | The value was applied, but the follow-up snapshot failed. Call `get_conflicts_snapshot` to check. |
+
+## Solving All Conflicts
+
+`solve_all_conflicts` repeats the `solve_conflict` steps until no conflict with
+an applicable suggestion is left:
+
+1. Take a snapshot and pick the first conflict not attempted yet whose best
+   suggestion can be applied (same rules as `solve_conflict`).
+2. Apply it and take a new snapshot. Conflicts created by the change are
+   candidates in the next round.
+3. Stop when nothing applicable is left or after `max_changes` changes.
+
+Two rules prevent endless loops: each conflict is attempted at most once, and a
+suggestion is skipped when it would restore a value this run already replaced
+(for example, a warning that suggests turning off a setting the run turned on to
+solve an error).
+
+The response contains `solved` (with previous and applied values),
+`created_during_run`, `changes_applied`, `max_changes_reached`, and `unsolved`.
+Each unsolved conflict has a `reason_code`:
+
+| `reason_code` | Meaning |
+|---|---|
+| `NO_SUGGESTED_VALUE` | No applicable suggestion. Read the description, then the documented remedy, and solve it with `solve_conflict` and an explicit value or the owning domain tool, or tell the user. |
+| `WOULD_UNDO_CHANGE` | Its suggestion would bring back a conflict solved in this run; explain the trade-off to the user. |
+| `APPLY_FAILED` | ConfigurationDesk rejected the value, or the conflict remained after applying it. |
+
+Unsolved conflicts are an expected result, not an error.
 
 ## Conflict Workflow
 
