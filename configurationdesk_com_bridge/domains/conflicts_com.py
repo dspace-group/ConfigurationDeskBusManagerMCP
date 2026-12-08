@@ -93,9 +93,11 @@ def apply_conflict_value(
     The setting is located in a fresh snapshot by its identity fields rather than
     by index, because indexes shift between snapshots. *choose* receives the
     setting's details and returns ``{"suggestion_index": i}``, ``{"value": v}``,
-    or ``{"reason": ...}`` to skip applying.
+    ``{"object_name": name}`` (resolved with :func:`find_objects`; applied only when
+    exactly one object matches), or ``{"reason": ...}`` to skip applying.
     """
-    snapshot = _conflict_manager(connection).GetConflictsSnapshot()
+    manager = _conflict_manager(connection)
+    snapshot = manager.GetConflictsSnapshot()
     seen = 0
     for setting in _items(snapshot.ConflictingSettings):
         summary = _read_conflict_summary(setting, 0)
@@ -106,11 +108,31 @@ def apply_conflict_value(
             continue
 
         details = _read_conflict_details(setting)
+        details.update(_read_description(manager, summary["type"]))
         choice = choose(details)
         if "suggestion_index" in choice:
             suggestion = setting.SuggestedValues.Item(choice["suggestion_index"])
             raw_value = suggestion.Value
             applied = details["suggested_values"][choice["suggestion_index"]]
+        elif "object_name" in choice:
+            candidates = find_objects(connection, choice["object_name"])
+            if len(candidates) != 1:
+                return {
+                    "found": True,
+                    "applied": False,
+                    "object_name": choice["object_name"],
+                    "object_candidates": [
+                        {**_describe_object(obj), "path": path} for path, obj in candidates
+                    ][:_MAX_OBJECT_CANDIDATES],
+                    "object_candidate_count": len(candidates),
+                    **details,
+                }
+            path, raw_value = candidates[0]
+            applied = {
+                "value": {**_describe_object(raw_value), "path": path},
+                "value_type": "ICaDataObject",
+                "rating": "",
+            }
         elif "value" in choice:
             raw_value = choice["value"]
             applied = {"value": raw_value, "value_type": "", "rating": ""}
@@ -120,6 +142,13 @@ def apply_conflict_value(
         try:
             setting.Apply(raw_value)
         except Exception as exc:  # noqa: BLE001
+            fallback = (
+                _apply_named_object(connection, setting, choice)
+                if choice.get("or_object")
+                else None
+            )
+            if fallback is not None:
+                return {"found": True, "applied": True, "applied_value": fallback, **details}
             return {
                 "found": True,
                 "applied": False,
@@ -129,6 +158,74 @@ def apply_conflict_value(
             }
         return {"found": True, "applied": True, "applied_value": applied, **details}
     return {"found": False, "applied": False}
+
+
+def _apply_named_object(connection, setting: Any, choice: dict[str, Any]) -> dict[str, Any] | None:
+    """Fallback for a rejected text value: apply the single object with that name, if any."""
+    candidates = find_objects(connection, str(choice["value"]))
+    if len(candidates) != 1:
+        return None
+    path, obj = candidates[0]
+    try:
+        setting.Apply(obj)
+    except Exception:  # noqa: BLE001
+        return None
+    return {
+        "value": {**_describe_object(obj), "path": path},
+        "value_type": "ICaDataObject",
+        "rating": "",
+    }
+
+
+# Relations whose trees hold the objects conflicts typically refer to (tasks, events,
+# runnable functions, application processes, processing units, hardware).
+OBJECT_LOOKUP_RELATIONS = ("ApplicationConfiguration", "HardwareNetworkView", "BuildConfiguration")
+_MAX_LOOKUP_NODES = 20000
+_MAX_OBJECT_CANDIDATES = 20
+
+
+def find_objects(connection, name_or_path: str) -> list[tuple[str, Any]]:
+    """Find data objects whose name, full tree path, or trailing path matches *name_or_path*.
+
+    Matching ignores case and surrounding whitespace. The same object reached through
+    several relations is returned once, with the path of its first occurrence.
+    """
+    wanted = _normalize_text(name_or_path)
+    if not wanted:
+        return []
+    matches: list[tuple[str, Any]] = []
+    visited = 0
+    for relation_name in OBJECT_LOOKUP_RELATIONS:
+        relation = _safe(lambda: connection.active.Relations.Item(relation_name))
+        tops = _safe(lambda: list(relation.GetTopNodes())) if relation is not None else None
+        stack = [(node, "") for node in reversed(tops or [])]
+        while stack and visited < _MAX_LOOKUP_NODES:
+            node, parent_path = stack.pop()
+            visited += 1
+            name = _safe(lambda: node.Name)
+            if not name:
+                continue
+            path = f"{parent_path}/{name}" if parent_path else str(name)
+            normalized = _normalize_text(path)
+            if (
+                _normalize_text(name) == wanted
+                or normalized == wanted
+                or normalized.endswith("/" + wanted)
+            ) and not any(_same_object(node, other) for _, other in matches):
+                matches.append((path, node))
+            children = _safe(lambda: list(relation.GetElements(node))) or []
+            stack.extend((child, path) for child in reversed(children))
+    return matches
+
+
+def _same_object(first: Any, second: Any) -> bool:
+    if first is second:
+        return True
+    return bool(_safe(lambda: first.Equals(second)))
+
+
+def _normalize_text(value: Any) -> str:
+    return " ".join(str(value).split()).casefold()
 
 
 def _conflict_manager(connection) -> Any:

@@ -67,7 +67,13 @@ def _suggestion(value, rating, value_type="Double"):
 
 
 def _connection(manager):
-    return SimpleNamespace(active=SimpleNamespace(ConflictManager=manager))
+    relations = getattr(manager, "relations", {})
+    return SimpleNamespace(
+        active=SimpleNamespace(
+            ConflictManager=manager,
+            Relations=SimpleNamespace(Item=lambda name: relations[name]),
+        )
+    )
 
 
 def _com_manager(settings, descriptions=None):
@@ -433,8 +439,11 @@ def test_solve_conflict_without_suggestion_returns_details_to_solve_it_otherwise
     assert payload["error_code"] == "NO_SUGGESTED_VALUE"
     assert payload["retryable"] is False
     assert "owning domain tool" in payload["next_action"]
+    assert "ConfigurationDesk Conflicts" in payload["next_action"]
+    assert "Remedy" in payload["next_action"]
+    assert payload["next_action"].index("description") < payload["next_action"].index("Remedy")
     assert payload["details"]["affected_object"] is None
-    assert "description_error" not in payload["details"]
+    assert "Unknown conflict type" in payload["details"]["description_error"]
 
 
 def test_solve_conflict_applies_explicit_value(fake_bridge, monkeypatch):
@@ -610,3 +619,179 @@ def test_solve_conflict_never_applies_suggestion_without_value(fake_bridge, monk
     assert manager.applied == []
     assert payload["error_code"] == "NO_SUGGESTED_VALUE"
     assert "1 have no value" in payload["error"]
+
+
+class _Relation:
+    """Fake relation exposing a tree through GetTopNodes/GetElements."""
+
+    def __init__(self, tree):
+        self._children = {}
+        self._tops = [self._add(name, children) for name, children in tree]
+
+    def _add(self, name, children):
+        node = _ComObject(Name=name, Roles=_ComCollection([name.split(" ")[0]]))
+        self._children[id(node)] = [self._add(n, c) for n, c in children]
+        return node
+
+    def GetTopNodes(self):
+        return list(self._tops)
+
+    def GetElements(self, node):
+        return self._children[id(node)]
+
+
+def _object_manager(setting):
+    manager = _LiveManager([])
+    manager.settings = [manager.make_applicable(setting)]
+    manager.relations = {
+        "ApplicationConfiguration": _Relation(
+            [
+                (
+                    "App",
+                    [
+                        ("Process_1", [("Periodic Task 1", []), ("Task (1)", [])]),
+                        ("Process_2", [("Periodic Task 1", [])]),
+                    ],
+                )
+            ]
+        ),
+        "HardwareNetworkView": _Relation([("SCALEXIO Rack", [("Rtpc", [])])]),
+        "BuildConfiguration": _Relation([]),
+    }
+    return manager
+
+
+def _assignment_conflict(value_type="ICaDataObjects", value=None):
+    return _com_setting(
+        "Runnable function: No task assignment",
+        severity=1,
+        context_path="Process_1/Runnable Function 1",
+        property_name="Assigned to",
+        value=_ComObjects([]) if value is None else value,
+        value_type=value_type,
+    )
+
+
+def test_solve_conflict_assigns_object_by_name(fake_bridge, monkeypatch):
+    manager = _object_manager(_assignment_conflict())
+    _use_com(monkeypatch, manager)
+
+    payload = run_ok(conflicts_service.solve_conflict(name="no task assignment", value="task (1)"))
+
+    [applied] = manager.applied
+    assert applied.Name == "Task (1)"
+    assert payload["applied_value"]["value"]["path"] == "App/Process_1/Task (1)"
+    assert payload["applied_value"]["value"]["role"] == "Task"
+
+
+def test_solve_conflict_reports_ambiguous_object_and_accepts_path(fake_bridge, monkeypatch):
+    manager = _object_manager(_assignment_conflict())
+    _use_com(monkeypatch, manager)
+
+    ambiguous = run_raw(
+        conflicts_service.solve_conflict(name="no task assignment", value="Periodic Task 1")
+    )
+
+    assert manager.applied == []
+    assert ambiguous["error_code"] == "AMBIGUOUS_OBJECT"
+    assert [c["path"] for c in ambiguous["object_candidates"]] == [
+        "App/Process_1/Periodic Task 1",
+        "App/Process_2/Periodic Task 1",
+    ]
+
+    run_ok(
+        conflicts_service.solve_conflict(
+            name="no task assignment", value="Process_2/Periodic Task 1"
+        )
+    )
+    assert manager.applied[0].Name == "Periodic Task 1"
+
+
+def test_solve_conflict_reports_unknown_object(fake_bridge, monkeypatch):
+    manager = _object_manager(_assignment_conflict())
+    _use_com(monkeypatch, manager)
+
+    payload = run_raw(conflicts_service.solve_conflict(name="no task assignment", value="Task (9)"))
+
+    assert manager.applied == []
+    assert payload["error_code"] == "OBJECT_NOT_FOUND"
+
+
+def test_solve_conflict_falls_back_to_object_when_text_is_rejected(fake_bridge, monkeypatch):
+    setting = _assignment_conflict(value_type="System.String", value="")
+    manager = _object_manager(setting)
+
+    def apply(value):
+        if isinstance(value, str):
+            raise RuntimeError("Object expected")
+        manager.applied.append(value)
+        manager.settings.remove(setting)
+
+    setting.Apply = apply
+    _use_com(monkeypatch, manager)
+
+    payload = run_ok(conflicts_service.solve_conflict(name="no task assignment", value="Rtpc"))
+
+    assert [obj.Name for obj in manager.applied] == ["Rtpc"]
+    assert payload["applied_value"]["value"]["path"] == "SCALEXIO Rack/Rtpc"
+
+
+def test_solve_conflict_matches_false_to_boolean_suggestion(fake_bridge, monkeypatch):
+    manager = _LiveManager([])
+    manager.settings = [
+        manager.make_applicable(
+            _com_setting(
+                "A",
+                value=True,
+                suggested_values=(
+                    _suggestion(True, 1, "System.Boolean"),
+                    _suggestion(False, 1, "System.Boolean"),
+                ),
+            )
+        )
+    ]
+    _use_com(monkeypatch, manager)
+
+    payload = run_ok(conflicts_service.solve_conflict(name="A", value="false"))
+
+    assert manager.applied == [False]
+    assert payload["applied_value"]["rating"] == "Preferred"
+
+
+def test_solve_conflict_asks_to_solve_new_conflicts_but_flags_flip_flops(fake_bridge, monkeypatch):
+    manager = _LiveManager([])
+    caused_warning = _com_setting(
+        "Task: Unfavorable bus monitoring configuration for an aperiodic task",
+        severity=1,
+        context_path="Combi/Task (1)",
+        property_name="Bus monitoring",
+        value=True,
+        suggested_values=(_suggestion(False, 1, "System.Boolean"),),
+    )
+    caused_other = _com_setting(
+        "Task: Other follow-up",
+        severity=1,
+        context_path="Combi/Task (1)",
+        property_name="Priority",
+        value=1,
+        suggested_values=(_suggestion(2, 1, "System.Int32"),),
+    )
+    error = _com_setting(
+        "Application process: Invalid number of Bus monitoring tasks",
+        context_path="Combi/Task (1)",
+        property_name="Bus monitoring",
+        value=False,
+        suggested_values=(_suggestion(True, 1, "System.Boolean"),),
+    )
+    manager.settings = [manager.make_applicable(error, creates=(caused_warning, caused_other))]
+    _use_com(monkeypatch, manager)
+
+    payload = run_ok(conflicts_service.solve_conflict(name="invalid number of bus monitoring"))
+
+    flip_flop, other = payload["new_conflicts"]
+    assert flip_flop["would_undo_this_change"] is True
+    assert other["would_undo_this_change"] is False
+    assert other["solvable_by_suggestion"] is True
+    assert "new_conflicts" in payload["next_action"]
+    assert "would_undo_this_change" in payload["next_action"]
+    assert "details" not in flip_flop

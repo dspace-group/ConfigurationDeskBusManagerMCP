@@ -28,6 +28,20 @@ _SEVERITY_ORDER = ("Error", "Warning", "Info")
 DEFAULT_DETAILS_LIMIT = 20
 MAX_DETAILS_LIMIT = 100
 
+_NO_SUGGESTION_NEXT_ACTION = (
+    "Do NOT retry without a value. 1) Read details.description first. If it is empty "
+    "(description_error is set), look up the remedy instead: if a dSPACE documentation tool is "
+    "available, search the 'ConfigurationDesk Conflicts' documentation for the conflict name and "
+    "read its 'Remedy' section; otherwise use the returned details (affected object and role, "
+    "property, current value, additional details). "
+    "2) Map the remedy to existing tools: when the remedy is to set or assign a value of this "
+    "property or relation, call `solve_conflict` again with value set to that value or to the "
+    "name/path of the object to assign (create the object first with the owning domain tool if "
+    "it does not exist); otherwise use the owning domain tool. 3) If no tool can carry out the "
+    "remedy, tell the user what the remedy is and that it must be done manually in "
+    "ConfigurationDesk."
+)
+
 
 async def get_conflicts_snapshot(offset: int = 0, limit: int = DEFAULT_PAGE_LIMIT) -> str:
     try:
@@ -163,7 +177,7 @@ async def solve_conflict(
             conn,
             dict(zip(conflicts_com.IDENTITY_FIELDS, identity)),
             occurrence,
-            lambda details: choose_value(details["suggested_values"], value),
+            lambda details: choose_value(details["suggested_values"], value, details),
         )
     except BridgeError as exc:
         if exc.error_code == conflicts_com.CONFLICT_API_UNAVAILABLE:
@@ -178,6 +192,35 @@ async def solve_conflict(
         return _not_found_response(selection, before, len(before_conflicts))
     if not result["applied"]:
         details = _details_only(result)
+        if "object_candidates" in result:
+            found = result["object_candidate_count"]
+            if found == 0:
+                return error_response(
+                    f"No object named '{result['object_name']}' was found to assign.",
+                    transient=False,
+                    error_code="OBJECT_NOT_FOUND",
+                    next_action=(
+                        "Do NOT retry with the same name. Check the object name with "
+                        "`list_configuration` or the hardware tools; if the object does not exist "
+                        "yet, create it with the owning domain tool first, then call "
+                        "`solve_conflict` again."
+                    ),
+                    conflict=conflict,
+                    details=details,
+                )
+            return error_response(
+                f"{found} objects match '{result['object_name']}'; solve_conflict assigns exactly "
+                "one.",
+                transient=False,
+                error_code="AMBIGUOUS_OBJECT",
+                next_action=(
+                    "Ask the user which object is meant, then call `solve_conflict` again with "
+                    "that candidate's path as value."
+                ),
+                conflict=conflict,
+                object_candidates=result["object_candidates"],
+                details=details,
+            )
         if "apply_error" in result:
             return error_response(
                 f"ConfigurationDesk rejected the value: {result['apply_error']}",
@@ -195,12 +238,7 @@ async def solve_conflict(
             result["reason"],
             transient=False,
             error_code="NO_SUGGESTED_VALUE",
-            next_action=(
-                "Do NOT retry. Use the conflict details (affected object, property, additional "
-                "details, description) to resolve the conflict with the owning domain tool. If "
-                "no tool can resolve it, tell the user why the conflict cannot be solved "
-                "automatically."
-            ),
+            next_action=_NO_SUGGESTION_NEXT_ACTION,
             conflict=conflict,
             details=details,
         )
@@ -210,8 +248,15 @@ async def solve_conflict(
         "previous_value": result["current_value"],
         "applied_value": result["applied_value"],
     }
+    before_counts = Counter(_identity(c) for c in before_conflicts)
     try:
-        after = await dispatch(conflicts_com.read_conflicts_snapshot, conn, reconnect=False)
+        after = await dispatch(
+            conflicts_com.read_conflicts_snapshot,
+            conn,
+            lambda c: _identity(c) not in before_counts,
+            MAX_DETAILS_LIMIT,
+            reconnect=False,
+        )
     except Exception as exc:  # noqa: BLE001
         logger.exception("Error verifying solved conflict")
         return unverified_response(
@@ -225,17 +270,19 @@ async def solve_conflict(
         )
 
     after_conflicts = assign_conflict_ids(after["conflicts"])
-    before_counts = Counter(_identity(c) for c in before_conflicts)
     after_counts = Counter(_identity(c) for c in after_conflicts)
     resolved = after_counts[identity] < before_counts[identity]
-    new_conflicts = _added(after_conflicts, before_counts)
+    new_conflicts = [
+        _assess_new_conflict(c, target, result["current_value"])
+        for c in _added(after_conflicts, before_counts)
+    ]
     other_resolved = sum((before_counts - after_counts).values()) - (1 if resolved else 0)
     outcome = {
         **applied,
         "snapshot_time_utc": after["creation_time_utc"],
         "remaining_count": len(after_conflicts),
         "other_resolved_count": other_resolved,
-        "new_conflicts": [_public_summary(c) for c in new_conflicts],
+        "new_conflicts": new_conflicts,
     }
     if not resolved:
         return error_response(
@@ -248,19 +295,54 @@ async def solve_conflict(
             ),
             **outcome,
         )
-    return success_response(message="Conflict resolved.", verified=True, **outcome)
+    if not new_conflicts:
+        return success_response(message="Conflict resolved.", verified=True, **outcome)
+    return success_response(
+        message=f"Conflict resolved; the change caused {len(new_conflicts)} new conflict(s).",
+        verified=True,
+        next_action=(
+            "Solve each entry in new_conflicts now: call `solve_conflict` with its name, "
+            "context_path, and property (or handle NO_SUGGESTED_VALUE as instructed). Skip "
+            "entries with would_undo_this_change=true: applying their suggestion restores the "
+            "value just replaced and brings this conflict back, so tell the user about the "
+            "trade-off instead. Never solve the same conflict twice in one run."
+        ),
+        **outcome,
+    )
+
+
+def _assess_new_conflict(
+    conflict: dict[str, Any], solved: dict[str, Any], previous_value: Any
+) -> dict[str, Any]:
+    """Summarize a conflict caused by a change and flag a suggestion that would undo it."""
+    summary = _public_summary(conflict)
+    details = conflict.get("details")
+    if details is None:
+        return summary
+    choice = choose_value(details["suggested_values"], None, details)
+    summary["solvable_by_suggestion"] = "suggestion_index" in choice
+    summary["would_undo_this_change"] = (
+        "suggestion_index" in choice
+        and conflict["context_path"] == solved["context_path"]
+        and conflict["property"] == solved["property"]
+        and details["suggested_values"][choice["suggestion_index"]]["value"] == previous_value
+    )
+    return summary
 
 
 _RATING_PRIORITY = {"Preferred": 0, "Acceptable": 1}
 
 
 def choose_value(
-    suggestions: list[dict[str, Any]], value: bool | int | float | str | None
+    suggestions: list[dict[str, Any]],
+    value: bool | int | float | str | None,
+    details: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Pick what to apply: the given value, or the best applicable suggestion.
 
     Suggestions that could not be read, have no value, or are rated Avoid are
-    never applied automatically.
+    never applied automatically. A text value for a setting that holds objects is
+    resolved to the object with that name or path.
     """
     readable = [
         (index, s)
@@ -271,6 +353,10 @@ def choose_value(
         for index, suggestion in readable:
             if _same_value(suggestion["value"], value):
                 return {"suggestion_index": index}
+        if isinstance(value, str):
+            if _holds_objects(details or {}, suggestions):
+                return {"object_name": value}
+            return {"value": value, "or_object": True}
         return {"value": value}
 
     usable = [
@@ -298,6 +384,14 @@ def choose_value(
             f"({reasons}). Pass a value explicitly only if the user accepts it."
         )
     }
+
+
+def _holds_objects(details: dict[str, Any], suggestions: list[dict[str, Any]]) -> bool:
+    if str(details.get("value_type", "")).startswith("ICaDataObject"):
+        return True
+    if isinstance(details.get("current_value"), (dict, list)):
+        return True
+    return any(isinstance(s.get("value"), dict) for s in suggestions)
 
 
 def _same_value(suggested: Any, wanted: bool | int | float | str) -> bool:
@@ -334,7 +428,17 @@ def _public_summary(conflict: dict[str, Any]) -> dict[str, Any]:
 
 
 def _details_only(result: dict[str, Any]) -> dict[str, Any]:
-    skip = {"found", "applied", "reason", "apply_error", "attempted_value", "applied_value"}
+    skip = {
+        "found",
+        "applied",
+        "reason",
+        "apply_error",
+        "attempted_value",
+        "applied_value",
+        "object_name",
+        "object_candidates",
+        "object_candidate_count",
+    }
     return {k: v for k, v in result.items() if k not in skip}
 
 
@@ -368,7 +472,8 @@ def _matches(conflict: dict[str, Any], criteria: dict[str, str]) -> bool:
 
 
 def _normalize(value: Any) -> str:
-    return " ".join(str(value or "").split()).casefold()
+    # Keep False and 0 distinguishable from "no value" when matching values.
+    return " ".join(("" if value is None else str(value)).split()).casefold()
 
 
 def _describe_criteria(

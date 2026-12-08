@@ -130,11 +130,19 @@ async def get_conflict_details(
         "get_conflicts_snapshot / get_conflict_details. Without value, the best suggested value "
         "is applied (Preferred before Acceptable); suggestions rated Avoid, without a value, or "
         "unreadable are never applied "
-        "automatically. With value, that value is applied. A new snapshot then verifies the "
+        "automatically. With value, that value is applied; for a property or relation that holds "
+        "objects (e.g. 'Assigned to', 'Assigned processing unit'), pass the name or path of the "
+        "object to assign. A new snapshot then verifies the "
         "result: success=true and verified=true mean the conflict is gone; new_conflicts lists "
-        "conflicts the change caused. Error codes: NO_SUGGESTED_VALUE (nothing was changed; use "
-        "the returned details to fix the conflict with the owning domain tool, or tell the user "
-        "it cannot be solved automatically), AMBIGUOUS_CONFLICT (narrow the selection), "
+        "conflicts the change caused, each with solvable_by_suggestion and "
+        "would_undo_this_change - solve them next (follow next_action), but never one whose "
+        "would_undo_this_change is true. Error codes: NO_SUGGESTED_VALUE (nothing was changed; "
+        "follow next_action: read details.description first, and if it is empty look up the "
+        "conflict's remedy in the 'ConfigurationDesk Conflicts' "
+        "documentation when a documentation tool is available, then apply it with solve_conflict "
+        "and an explicit value or with the owning domain tool, or tell the user the remedy if no "
+        "tool can do it), AMBIGUOUS_CONFLICT (narrow the selection), OBJECT_NOT_FOUND / "
+        "AMBIGUOUS_OBJECT (the named object to assign was not found or is not unique), "
         "CONFLICT_NOT_FOUND, APPLY_FAILED, CONFLICT_NOT_RESOLVED (the value was applied but the "
         "conflict remains; do not apply it again). If error_code is CONFLICT_API_UNAVAILABLE, "
         "do NOT retry." + _PRESENTATION_RULES
@@ -178,7 +186,9 @@ async def solve_conflict(
         StrictPropertyValue | None,
         Field(
             description=(
-                "Value to apply, e.g. 0.01 or 'CAN 1'. Omit to apply the best suggested value. "
+                "Value to apply, e.g. 0.01, false, or 'CAN 1'. For a property or relation that "
+                "holds objects, the name or path of the object to assign, e.g. 'Periodic Task 1' "
+                "or 'SCALEXIO Rack/Rtpc'. Omit to apply the best suggested value. "
                 "Pass a value rated Avoid only when the user explicitly accepts it."
             ),
         ),

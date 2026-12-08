@@ -86,7 +86,11 @@ to see the current conflicts.
 1. The tool takes a snapshot and locates the conflict.
 2. It chooses the value to apply:
    - With `value`, that value is applied. When it equals a suggested value,
-     the suggestion itself is applied, so object references work too.
+     the suggestion itself is applied, so object references work too. For a
+     property or relation that holds objects (for example `Assigned to` or
+     `Assigned processing unit`), pass the name or path of the object to
+     assign; it is looked up in the application configuration, hardware, and
+     build configuration trees and applied only when exactly one object matches.
    - Without `value`, the best suggested value is applied: `Preferred` before
      `Acceptable`. Suggestions rated `Avoid`, suggestions without a value, and
      suggestions that could not be read are never applied automatically.
@@ -95,8 +99,10 @@ to see the current conflicts.
 
 | Result | Meaning |
 |---|---|
-| `success=true`, `verified=true` | The conflict is gone. The response contains `previous_value`, `applied_value`, `new_conflicts` (conflicts the change caused), `other_resolved_count`, and `remaining_count`. |
-| `NO_SUGGESTED_VALUE` | Nothing was changed: the conflict has no suggested value, or none that can be applied automatically (rated `Avoid`, without a value, or unreadable); the error message counts each reason. `details` holds the conflict details; use them to resolve the conflict with the owning domain tool, or tell the user it cannot be solved automatically. |
+| `success=true`, `verified=true` | The conflict is gone. The response contains `previous_value`, `applied_value`, `new_conflicts` (conflicts the change caused), `other_resolved_count`, and `remaining_count`. Each new conflict has `solvable_by_suggestion` and `would_undo_this_change`; `next_action` tells the host to solve the new conflicts next, except those whose suggestion would restore the replaced value and bring the solved conflict back. |
+| `NO_SUGGESTED_VALUE` | Nothing was changed: the conflict has no suggested value, or none that can be applied automatically (rated `Avoid`, without a value, or unreadable); the error message counts each reason. `details` holds the conflict details, including `description`. `next_action` tells the host to read the description first and, when it is empty, look up the conflict's remedy in the "ConfigurationDesk Conflicts" documentation when a documentation tool is available, carry it out with `solve_conflict` and an explicit value or with the owning domain tool, and otherwise tell the user the remedy. |
+| `OBJECT_NOT_FOUND` | No object with the given name or path exists. Create it with the owning domain tool first, or check the name. |
+| `AMBIGUOUS_OBJECT` | Several objects match the given name; `object_candidates` lists their paths. Call again with the intended path. |
 | `APPLY_FAILED` | ConfigurationDesk rejected the value; the error message explains why. |
 | `CONFLICT_NOT_RESOLVED` | The value was applied, but the conflict is still reported. Do not apply the same value again; use `undo` to revert it if needed. |
 | `CONFLICT_NOT_FOUND` | The conflict is not in the current snapshot; it may already be resolved. |
