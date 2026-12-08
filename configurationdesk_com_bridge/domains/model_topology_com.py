@@ -1146,8 +1146,10 @@ def _block_direction(block: Any) -> Optional[str]:
 def list_model_connections(connection, model_name: Optional[str] = None) -> list[dict[str, Any]]:
     """List each model-port mapping once, optionally restricted to links involving *model_name*.
 
-    COM link endpoints are unordered. Only a data outport paired with a data
-    inport identifies a source and target; omit links without that direction.
+    Reads each model port's ``Links`` and their ``ICaLink.First``/``Second``
+    (ConfigurationDesk Automating Tool Handling: ICaLink). First and Second do
+    not define the data direction: a data outport paired with a data inport
+    identifies source and target; omit links without that direction.
     """
     endpoints: list[tuple[Any, dict[str, Any]]] = []
     by_name: dict[str, list[int]] = {}
