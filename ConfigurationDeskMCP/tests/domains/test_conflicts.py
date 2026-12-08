@@ -190,6 +190,7 @@ def test_get_conflicts_snapshot_pages_and_counts_by_severity(fake_bridge, monkey
 
     assert payload["count"] == 3
     assert payload["severity_counts"] == {"Error": 2, "Warning": 1, "Info": 0}
+    assert payload["context_set_counts"] == {"Bus Configurations": 3}
     assert [c["name"] for c in payload["conflicts"]] == ["B"]
     assert payload["next_offset"] == 2
 

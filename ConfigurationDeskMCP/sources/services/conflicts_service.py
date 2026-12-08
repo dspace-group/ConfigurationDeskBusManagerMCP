@@ -46,6 +46,7 @@ async def get_conflicts_snapshot(offset: int = 0, limit: int = DEFAULT_PAGE_LIMI
     return success_response(
         snapshot_time_utc=snapshot["creation_time_utc"],
         severity_counts=_severity_counts(conflicts),
+        context_set_counts=dict(sorted(Counter(c["context_set"] for c in conflicts).items())),
         conflicts=page.items,
         **page.response_metadata(),
     )

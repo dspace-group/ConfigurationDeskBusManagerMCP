@@ -12,19 +12,29 @@ from sources.services._pagination import DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT
 from sources.services import conflicts_service as svc
 
 
+# Shared guidance for presenting conflicts the way the Conflicts Viewer groups them.
+_PRESENTATION_RULES = (
+    " WHEN REPORTING TO THE USER: group the conflicts by context_set and name the group for "
+    "each conflict (the Conflicts Viewer groups conflicts by context set, e.g. "
+    "ApplicationAndTaskModeling). Do NOT show conflict_id, index, or type: they are internal "
+    "references for follow-up tool calls and do not appear in the ConfigurationDesk UI. "
+    "Identify conflicts by name, context_path, and property instead."
+)
+
+
 @mcp.tool(
     name="get_conflicts_snapshot",
     description=(
         "Take a snapshot of all conflicts in the active application through the ConfigurationDesk "
         "Conflicts API (ConflictManager, ConfigurationDesk 2026-B or later). Returns "
-        "snapshot_time_utc, count (total number of conflicting settings), severity_counts, and a "
-        "page of conflicts. Each conflict has conflict_id, name, type, context_set, context_path "
+        "snapshot_time_utc, count (total number of conflicting settings), severity_counts, "
+        "context_set_counts (conflicts per context set), and a page of conflicts. Each conflict has conflict_id, name, type, context_set, context_path "
         "(slash-delimited path under the context set), property (affected property or relation; "
         "empty if none), severity (Error, Warning, Info), effects (e.g. AbortBuild), and "
         "suggested_value_count. conflict_id stays the same across snapshots while the conflict "
         "exists; snapshot indexes do not. Results are paginated; call again with next_offset to "
         "retrieve later pages. If error_code is CONFLICT_API_UNAVAILABLE, do NOT retry: call "
-        "check_conflicts instead."
+        "check_conflicts instead." + _PRESENTATION_RULES
     ),
     annotations={
         "readOnlyHint": True,
@@ -67,6 +77,7 @@ async def get_conflicts_snapshot(
         "means more matched than limit. If error_code is CONFLICT_NOT_FOUND, call "
         "get_conflicts_snapshot to see the current conflicts. If error_code is "
         "CONFLICT_API_UNAVAILABLE, do NOT retry: call check_conflicts instead."
+        + _PRESENTATION_RULES
     ),
     annotations={
         "readOnlyHint": True,
@@ -126,7 +137,7 @@ async def get_conflict_details(
         "it cannot be solved automatically), AMBIGUOUS_CONFLICT (narrow the selection), "
         "CONFLICT_NOT_FOUND, APPLY_FAILED, CONFLICT_NOT_RESOLVED (the value was applied but the "
         "conflict remains; do not apply it again). If error_code is CONFLICT_API_UNAVAILABLE, "
-        "do NOT retry."
+        "do NOT retry." + _PRESENTATION_RULES
     ),
     annotations={
         "readOnlyHint": False,

@@ -23,7 +23,14 @@ through the XML export and remains supported.
 | `snapshot_time_utc` | ISO 8601 UTC time when ConfigurationDesk created the snapshot. |
 | `count` | Total number of conflicting settings in the snapshot. |
 | `severity_counts` | Number of conflicts per severity (`Error`, `Warning`, `Info`). |
+| `context_set_counts` | Number of conflicts per context set, for example `{"ApplicationAndTaskModeling": 4}`. |
 | `conflicts` | The requested page of conflicts. |
+
+When reporting conflicts to users, group them by `context_set` (as the
+Conflicts Viewer does) and identify each conflict by `name`, `context_path`,
+and `property`. `conflict_id`, `index`, and `type` are internal references for
+follow-up tool calls and do not appear in the ConfigurationDesk UI; the tool
+descriptions instruct MCP hosts not to show them.
 
 Each conflict is one conflicting setting reported by ConfigurationDesk and contains:
 
