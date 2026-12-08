@@ -1148,8 +1148,8 @@ def list_model_connections(connection, model_name: Optional[str] = None) -> list
 
     Reads each model port's ``Links`` and their ``ICaLink.First``/``Second``
     (ConfigurationDesk Automating Tool Handling: ICaLink). First and Second do
-    not define the data direction: a data outport paired with a data inport
-    identifies source and target; omit links without that direction.
+    not define the data direction: if the first port is a data outport it is
+    the source, otherwise the second port is.
     """
     endpoints: list[tuple[Any, dict[str, Any]]] = []
     by_name: dict[str, list[int]] = {}
@@ -1189,20 +1189,13 @@ def list_model_connections(connection, model_name: Optional[str] = None) -> list
                 continue
             seen.add(key)
             first, second = endpoints[first_index][1], endpoints[second_index][1]
-            source = target = None
-            if first["direction"] == "outport" and second["direction"] == "inport":
-                source, target = first, second
-            elif second["direction"] == "outport" and first["direction"] == "inport":
-                source, target = second, first
-            if source is None or target is None:
-                continue
+            source, target = (first, second) if first["direction"] == "outport" else (second, first)
             connections.append(
                 {
                     "name": f"{source['full_path']} -> {target['full_path']}",
                     "source": source,
                     "target": target,
                     "type": "model_port_mapping",
-                    "endpoints": [first, second],
                 }
             )
     return connections

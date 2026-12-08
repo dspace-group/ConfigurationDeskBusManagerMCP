@@ -722,16 +722,12 @@ async def list_model_connections(
             connections = [
                 item
                 for item in connections
-                if {end["model_name"] for end in item["endpoints"]} == model_pair
+                if {item["source"]["model_name"], item["target"]["model_name"]} == model_pair
             ]
         if direction != "all":
             side = "source" if direction == "outgoing" else "target"
-            connections = [
-                item
-                for item in connections
-                if item[side] is not None and item[side]["model_name"] == model_name
-            ]
-        page = paginate(connections, offset=offset, limit=limit)
+            connections = [item for item in connections if item[side]["model_name"] == model_name]
+        page = paginate(_group_by_port_block(connections), offset=offset, limit=limit)
         return success_response(
             model_name=model_name,
             other_model_name=other_model_name,
@@ -744,6 +740,42 @@ async def list_model_connections(
     except Exception as e:
         logger.exception("Error listing model connections")
         return error_response(str(e), transient=False)
+
+
+def _port_block(end: dict) -> dict:
+    return {
+        "model_name": end["model_name"],
+        "port_block_name": end["port_block_name"],
+        "port_block_path": end["port_block_path"],
+    }
+
+
+def _group_by_port_block(port_mappings: list[dict]) -> list[dict]:
+    """Group port mappings into one connection per source and target model port block."""
+    connections: dict[tuple[str, str], dict] = {}
+    for item in port_mappings:
+        source, target = _port_block(item["source"]), _port_block(item["target"])
+        connection = connections.setdefault(
+            (source["port_block_path"], target["port_block_path"]),
+            {
+                "name": (
+                    f"Model port block {source['port_block_name']} of model "
+                    f"{source['model_name']} sends data to model port block "
+                    f"{target['port_block_name']} of model {target['model_name']}"
+                ),
+                "source": source,
+                "target": target,
+                "type": item["type"],
+                "port_mappings": [],
+            },
+        )
+        connection["port_mappings"].append(
+            {
+                "source_port_path": item["source"]["port_path"],
+                "target_port_path": item["target"]["port_path"],
+            }
+        )
+    return list(connections.values())
 
 
 def _involves_ports(item: dict, port_names: set[str]) -> bool:

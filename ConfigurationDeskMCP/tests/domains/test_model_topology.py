@@ -360,23 +360,71 @@ def test_list_model_connections_scope_direction_and_pagination(monkeypatch):
     monkeypatch.setattr(model_svc, "dispatch_observation", observe)
 
     all_connections = run_ok(model_svc.list_model_connections())
-    assert all_connections["count"] == 3
+    assert all_connections["count"] == 4
     pair = run_ok(model_svc.list_model_connections("A", "B"))
-    assert pair["count"] == 1
+    assert pair["count"] == 2
     same_model = run_ok(model_svc.list_model_connections("A", "A"))
     assert same_model["count"] == 0
     outgoing = run_ok(model_svc.list_model_connections("A", direction="outgoing", limit=1))
     assert outgoing["count"] == 2
     assert outgoing["returned_count"] == 1
     assert outgoing["next_offset"] == 1
-    assert outgoing["connections"][0]["source"]["model_name"] == "A"
+    first = outgoing["connections"][0]
+    assert first["name"] == (
+        "Model port block Out of model A sends data to model port block In of model B"
+    )
+    assert first["source"] == {
+        "model_name": "A",
+        "port_block_name": "Out",
+        "port_block_path": "A/Sub/Out",
+    }
+    assert first["target"]["port_block_path"] == "B/In"
+    assert first["type"] == "model_port_mapping"
+    assert first["port_mappings"] == [{"source_port_path": "Speed", "target_port_path": "Speed"}]
     incoming = run_ok(model_svc.list_model_connections("A", direction="incoming"))
-    assert incoming["count"] == 1
-    assert incoming["connections"][0]["source"]["model_name"] == "C"
-    assert incoming["connections"][0]["target"]["model_name"] == "A"
+    assert [
+        (item["source"]["port_block_path"], item["target"]["port_block_path"])
+        for item in incoming["connections"]
+    ] == [("C/Out", "A/In"), ("B/Unknown", "A/Unknown")]
     missing = run_raw(model_svc.list_model_connections("A", "Missing"))
     assert missing["success"] is False
     assert "Missing" in missing["error"]
+
+
+def test_list_model_connections_groups_port_mappings_by_port_block():
+    def end(model, block, port):
+        return {
+            "model_name": model,
+            "port_block_name": block,
+            "port_block_path": f"{model}/{block}",
+            "port_path": port,
+        }
+
+    def mapping(source, target):
+        return {"source": source, "target": target, "type": "model_port_mapping"}
+
+    connections = model_svc._group_by_port_block(
+        [
+            mapping(end("A", "Out", "Speed"), end("B", "In", "Speed")),
+            mapping(end("A", "Out", "Torque"), end("B", "In", "Torque")),
+            mapping(end("B", "Out", "Speed"), end("A", "In", "Speed")),
+        ]
+    )
+
+    assert [
+        (
+            item["source"]["port_block_path"],
+            item["target"]["port_block_path"],
+            [
+                (port["source_port_path"], port["target_port_path"])
+                for port in item["port_mappings"]
+            ],
+        )
+        for item in connections
+    ] == [
+        ("A/Out", "B/In", [("Speed", "Speed"), ("Torque", "Torque")]),
+        ("B/Out", "A/In", [("Speed", "Speed")]),
+    ]
 
 
 def test_list_model_connections_input_requires_scope_for_direction_and_pair():
@@ -931,15 +979,14 @@ def test_list_model_connections_reads_links_once_and_derives_direction():
     conn, _, _ = _connection_listing_fixture()
     result = model_topology_com.list_model_connections(conn)
 
-    assert len(result) == 3
+    assert len(result) == 4
     first = result[0]
     assert first["type"] == "model_port_mapping"
     assert first["source"]["full_path"] == "A/Sub/Out/Speed"
     assert first["target"]["full_path"] == "B/In/Speed"
     assert first["name"] == "A/Sub/Out/Speed -> B/In/Speed"
-    assert first["endpoints"][0]["model_name"] == "B"
-    assert all(item["source"] is not None and item["target"] is not None for item in result)
-    assert len(model_topology_com.list_model_connections(conn, "B")) == 1
+    assert "B/Unknown/Other -> A/Unknown/Other" in {item["name"] for item in result}
+    assert len(model_topology_com.list_model_connections(conn, "B")) == 2
 
 
 def test_list_model_connections_surfaces_com_failure():
