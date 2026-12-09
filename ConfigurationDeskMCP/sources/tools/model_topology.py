@@ -378,7 +378,7 @@ async def create_application_process(
         "application processes. It groups runnable functions into tasks based on their required "
         "cycle time (creating tasks when needed), orders the runnable functions within each task "
         "according to model connections and data flow, and sets task priorities based on the "
-        "runnable functions' priority restrictions, the tasks' sample times and the communication "
+        "runnable function's priority restrictions, the task's sample times and the communication "
         "relationships between the models. Use it after model implementations were added to an "
         "application process or model communication changed. RECOMMEND it to the user whenever "
         "they report that connections between models were added or deleted, and run it after "
