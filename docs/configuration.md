@@ -48,7 +48,8 @@ These tune how the bridge talks to ConfigurationDesk over COM.
 
 | Variable | Default | Range | Description |
 |---|---|---|---|
-| `COM_TIMEOUT_MS` | `30000` | `500`–`120000` | Wall-clock timeout (ms) for any single COM method call. Exceeding it raises a `BridgeTimeoutError`. Keep it above the verification window used by mutating operations. |
+| `COM_TIMEOUT_MS` | `30000` | `500`–`120000` | Default wall-clock timeout (ms) for a dispatched COM operation, including `check_conflicts` XML export and parsing. Exceeding it raises a `BridgeTimeoutError`. Keep it above the verification window used by mutating operations. |
+| `COM_OBSERVATION_TIMEOUT_MS` | `5000` | `500`–`120000` | Timeout (ms) for short status, listing, lookup, and readiness observations. Does not apply to `check_conflicts`. |
 | `COM_LAUNCH_TIMEOUT_MS` | `30000` | `5000`–`120000` | Max ms to wait for ConfigurationDesk to finish initializing after launch. |
 | `COM_RECONNECT_ATTEMPTS` | `3` | `1`–`10` | Number of reconnect attempts after `RPC_E_DISCONNECTED` before the circuit opens. |
 | `CONFIGURATIONDESK_PROGID` | `ConfigurationDesk.Application` | COM ProgID | Override the COM ProgID - e.g. to pin a specific installed version. |
@@ -57,6 +58,29 @@ These tune how the bridge talks to ConfigurationDesk over COM.
 > `CONFIGURATIONDESK_PROGID` and `CONFIGURATIONDESK_COMMON_PATH` are read by the
 > COM bridge ([connection.py](../configurationdesk_com_bridge/connection.py)), so
 > they apply whether you use the server or the bridge SDK directly.
+
+### Slow conflict exports
+
+If `check_conflicts` takes longer on a large project, increase `COM_TIMEOUT_MS`
+in the MCP host's server environment, or in the server's working-directory
+`.env` file. For example, allow 60 seconds for conflict export while retaining
+the 5-second budget for short observations:
+
+```json
+"env": {
+  "COM_TIMEOUT_MS": "60000",
+  "COM_OBSERVATION_TIMEOUT_MS": "5000"
+}
+```
+
+Restart the MCP server after changing settings. Both timeouts are independently
+validated at startup; zero, negative, non-integer, and out-of-range values are
+rejected. No tool arguments or source-code edits are required.
+
+A timeout stops the server waiting; it does not forcibly interrupt a COM call
+already executing in ConfigurationDesk. That call may continue to occupy the
+STA thread, so allow it to finish before retrying. The MCP client's own request
+timeout must also be long enough for the operation.
 
 ---
 

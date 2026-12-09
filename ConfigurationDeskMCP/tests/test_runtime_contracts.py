@@ -13,8 +13,10 @@ import configurationdesk_com_bridge as bridge
 from configurationdesk_com_bridge.domains import app_management_com
 from configurationdesk_com_bridge.connection import ConnectionState
 from configurationdesk_com_bridge.errors import BridgeConnectionError, BridgeTimeoutError
+from sources.config.settings import Settings
 from sources.services import application_service
 from sources.services import _observations as observations
+from sources.services import working_view_service
 from sources.tools._responses import error_response
 
 
@@ -84,6 +86,52 @@ def test_dispatch_honors_explicit_observation_timeout(monkeypatch):
 
     with pytest.raises(BridgeTimeoutError, match="10 ms"):
         asyncio.run(bridge.dispatch(lambda: None, timeout_ms=10))
+
+
+@pytest.mark.parametrize("timeout_ms", [30_000, 60_000])
+def test_check_conflicts_uses_default_com_timeout_without_reconnecting(monkeypatch, timeout_ms):
+    connection = SimpleNamespace()
+    calls = []
+
+    async def fake_dispatch(function, passed_connection, **kwargs):
+        calls.append(kwargs)
+        assert function is working_view_service.working_view_com.check_conflicts
+        assert passed_connection is connection
+        assert bridge._resolve_timeout_ms(kwargs.get("timeout_ms")) == timeout_ms
+        return {"conflicts": [], "count": 0}
+
+    monkeypatch.setattr(bridge, "_default_timeout_ms", timeout_ms)
+    monkeypatch.setattr(working_view_service, "get_connection", lambda: connection)
+    monkeypatch.setattr(working_view_service, "dispatch", fake_dispatch)
+    monkeypatch.setattr(observations, "dispatch", fake_dispatch)
+
+    payload = json.loads(asyncio.run(working_view_service.check_conflicts()))
+
+    assert payload["success"] is True
+    assert payload["count"] == 0
+    assert calls == [{"reconnect": False}]
+
+
+@pytest.mark.parametrize("timeout_ms", [500, 5_000, 45_000, 120_000])
+def test_dispatch_observation_uses_configured_timeout(monkeypatch, timeout_ms):
+    settings = Settings(_env_file=None, com_observation_timeout_ms=timeout_ms)
+    connection = SimpleNamespace()
+
+    def operation(passed_connection, name):
+        return {"name": name}
+
+    async def fake_dispatch(function, *args, **kwargs):
+        assert function is operation
+        assert args == (connection, "example")
+        assert kwargs == {"timeout_ms": timeout_ms, "reconnect": False}
+        return function(*args)
+
+    monkeypatch.setattr(observations, "get_settings", lambda: settings)
+    monkeypatch.setattr(observations, "dispatch", fake_dispatch)
+
+    result = asyncio.run(observations.dispatch_observation(operation, connection, "example"))
+
+    assert result == {"name": "example"}
 
 
 def test_startup_applies_runtime_defaults(monkeypatch):
@@ -205,7 +253,7 @@ def test_get_status_uses_non_reconnecting_dispatch(monkeypatch):
         assert function is application_service.application_com.get_status
         assert passed_connection is connection
         assert kwargs["reconnect"] is False
-        assert kwargs["timeout_ms"] == observations.OBSERVATION_TIMEOUT_MS
+        assert kwargs["timeout_ms"] == observations.get_settings().com_observation_timeout_ms
         return {"connected": True, "project": "DemoProject"}
 
     monkeypatch.setattr(application_service, "get_connection", lambda: connection)
@@ -248,7 +296,7 @@ def test_diagnose_connection_uses_non_reconnecting_health_check(monkeypatch):
         assert function is application_service._inspect_connection
         assert passed_connection is connection
         assert kwargs["reconnect"] is False
-        assert kwargs["timeout_ms"] == observations.OBSERVATION_TIMEOUT_MS
+        assert kwargs["timeout_ms"] == observations.get_settings().com_observation_timeout_ms
         calls.append(function)
         raise BridgeConnectionError("offline")
 
