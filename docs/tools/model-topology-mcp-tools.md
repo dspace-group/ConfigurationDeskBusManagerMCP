@@ -20,6 +20,7 @@ ports available for connection, and create application processes.
 | `add_model_port_block_to_signal_chain` | Make one named model port block available. | Use `list_model_port_blocks` first when the name is unknown. Rejects names that exist at several hierarchy levels. |
 | `list_model_port_blocks` | List available model port blocks, including blocks in subsystems, with their hierarchy paths. | Read-only. |
 | `list_model_ports` | List the model ports inside the model port blocks, with their read-only properties. | Read-only; pass `port_block_name` (name or hierarchy path) to scope to matching blocks. `leaf_ports` (paginated with `offset`/`limit`) also lists ports nested in port groups. |
+| `list_model_connections` | Inspect existing model-to-model port mappings for all models, one model, or a pair. | Read-only; filter by direction relative to `model_name`. Returns one connection per pair of connected model port blocks, with the mapped ports; use `offset` and `limit` to page through `connections`. |
 | `connect_model_port_to_model_port` | Map one model port to another model port (model communication), like drawing the mapping line manually. | ConfigurationDesk applies its mapping rules; refused mappings create no link. Not idempotent: a second identical call is refused. |
 | `connect_model_port_block_to_model_port_block` | Map all name-matching ports of two model port blocks or port groups, like dragging one connector square onto another. | ConfigurationDesk pairs the ports by name; existing links stay. Idempotent: a repeated call creates nothing. |
 
@@ -45,6 +46,7 @@ ports available for connection, and create application processes.
 | One named model port block | `add_model_port_block_to_signal_chain` |
 | Discover exact model port block names | `list_model_port_blocks` |
 | Inspect port direction, data type, or width | `list_model_ports` |
+| Inspect existing model-to-model mappings and data direction | `list_model_connections` |
 | Connect one model port to another model port | `connect_model_port_to_model_port` |
 | Connect one model port block or port group to another model port block or port group | `connect_model_port_block_to_model_port_block` |
 
@@ -73,6 +75,34 @@ the bus hierarchy of a bus simulation container
   `full_path`.
   `leaf_ports` is paginated; `leaf_ports_page` holds `total_count`,
   `returned_count`, `offset`, `limit`, and `next_offset`.
+
+## Listing Model Port Connections
+
+Models are connected through their model port blocks, so
+`list_model_connections` returns one entry in `connections` per pair of
+connected model port blocks. Each entry includes:
+
+| Field | Content |
+|---|---|
+| `name` | The connection in words, for example `Model port block RefIPdu of model Plant sends data to model port block RefIPdu of model Controller` |
+| `source`, `target` | Model name, model port block name, and hierarchy path of the sending and receiving model port block; the paths distinguish blocks of the same name |
+| `type` | `model_port_mapping` |
+| `port_mappings` | The mapped ports, each with `source_port_path` and `target_port_path`: the port's path inside the source and target model port block |
+
+Omit `model_name` to list all connections. Specify it to list connections
+involving that model, and optionally `other_model_name` to restrict the other
+endpoint. `direction="incoming"` finds connections sending data to
+`model_name`; `"outgoing"` finds connections sending data from it. The data
+direction is inferred from the port types: a data outport sends to a data
+inport. Connections to I/O function blocks and other non-model objects are not
+included.
+
+The tool description tells the calling assistant to always state the direction
+and which level to answer at: each connection's `name` for one model or a pair
+of models, and which model sends data to which for all models and for questions
+about which models are connected to, send data to, or receive data from a model.
+
+To read the next page of `connections`, pass `next_offset` as `offset`.
 
 ## Connecting Model Ports to Model Ports
 

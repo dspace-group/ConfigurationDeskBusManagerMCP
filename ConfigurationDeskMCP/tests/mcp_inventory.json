@@ -51,6 +51,7 @@
     "list_io_function_block_properties",
     "list_io_function_block_types",
     "list_matrices",
+    "list_model_connections",
     "list_model_port_blocks",
     "list_model_ports",
     "list_models",

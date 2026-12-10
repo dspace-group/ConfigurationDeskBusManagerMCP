@@ -744,6 +744,89 @@ async def list_model_ports(
         return error_response(str(e), transient=False)
 
 
+async def list_model_connections(
+    model_name: Optional[str] = None,
+    other_model_name: Optional[str] = None,
+    direction: str = "all",
+    offset: int = 0,
+    limit: int = DEFAULT_PAGE_LIMIT,
+) -> str:
+    try:
+        conn = get_connection()
+        if model_name is not None or other_model_name is not None:
+            names = await dispatch_observation(model_topology_com.list_models, conn)
+            for requested in (model_name, other_model_name):
+                if requested is not None and requested not in names:
+                    return error_response(
+                        f"Model '{requested}' not found. Available models: "
+                        f"{', '.join(names) or '(none)'}.",
+                        transient=False,
+                        next_action="Call `list_models` and use an available model name.",
+                    )
+        connections = await dispatch_observation(
+            model_topology_com.list_model_connections, conn, model_name
+        )
+        if other_model_name is not None:
+            model_pair = {model_name, other_model_name}
+            connections = [
+                item
+                for item in connections
+                if {item["source"]["model_name"], item["target"]["model_name"]} == model_pair
+            ]
+        if direction != "all":
+            side = "source" if direction == "outgoing" else "target"
+            connections = [item for item in connections if item[side]["model_name"] == model_name]
+        page = paginate(_group_by_port_block(connections), offset=offset, limit=limit)
+        return success_response(
+            model_name=model_name,
+            other_model_name=other_model_name,
+            direction=direction,
+            connections=page.items,
+            **page.response_metadata(),
+        )
+    except BridgeError as exc:
+        return tool_error_result(exc)
+    except Exception as e:
+        logger.exception("Error listing model connections")
+        return error_response(str(e), transient=False)
+
+
+def _port_block(end: dict) -> dict:
+    return {
+        "model_name": end["model_name"],
+        "port_block_name": end["port_block_name"],
+        "port_block_path": end["port_block_path"],
+    }
+
+
+def _group_by_port_block(port_mappings: list[dict]) -> list[dict]:
+    """Group port mappings into one connection per source and target model port block."""
+    connections: dict[tuple[str, str], dict] = {}
+    for item in port_mappings:
+        source, target = _port_block(item["source"]), _port_block(item["target"])
+        connection = connections.setdefault(
+            (source["port_block_path"], target["port_block_path"]),
+            {
+                "name": (
+                    f"Model port block {source['port_block_name']} of model "
+                    f"{source['model_name']} sends data to model port block "
+                    f"{target['port_block_name']} of model {target['model_name']}"
+                ),
+                "source": source,
+                "target": target,
+                "type": item["type"],
+                "port_mappings": [],
+            },
+        )
+        connection["port_mappings"].append(
+            {
+                "source_port_path": item["source"]["port_path"],
+                "target_port_path": item["target"]["port_path"],
+            }
+        )
+    return list(connections.values())
+
+
 def _involves_ports(item: dict, port_names: set[str]) -> bool:
     names: set[str] = set()
     pending = [item]
