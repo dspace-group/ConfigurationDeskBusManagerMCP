@@ -879,3 +879,44 @@ def test_solve_all_conflicts_stops_at_max_changes(fake_bridge, monkeypatch):
     assert payload["changes_applied"] == 2
     assert payload["max_changes_reached"] is True
     assert payload["remaining_count"] == 1
+    assert payload["unsolved"][0]["reason_code"] == "NOT_ATTEMPTED"
+
+
+def _duplicate(manager, **kwargs):
+    return manager.make_applicable(
+        _com_setting(
+            "Task: Duplicate",
+            context_path="M1/Task (1)",
+            property_name="Priority",
+            suggested_values=(_suggestion(2, 1, "System.Int32"),),
+        ),
+        **kwargs,
+    )
+
+
+def test_solve_all_conflicts_solves_every_identical_conflict(fake_bridge, monkeypatch):
+    manager = _LiveManager([])
+    manager.settings = [_duplicate(manager), _duplicate(manager)]
+    _use_com(monkeypatch, manager)
+
+    payload = run_ok(conflicts_service.solve_all_conflicts())
+
+    assert manager.applied == [2, 2]
+    assert len(payload["solved"]) == 2
+    assert payload["remaining_count"] == 0
+
+
+def test_solve_all_conflicts_tries_next_identical_conflict_after_failure(
+    fake_bridge, monkeypatch
+):
+    manager = _LiveManager([])
+    rejected = _duplicate(manager, error="Value out of range")
+    manager.settings = [rejected, _duplicate(manager)]
+    _use_com(monkeypatch, manager)
+
+    payload = run_ok(conflicts_service.solve_all_conflicts())
+
+    assert manager.applied == [2]
+    assert len(payload["solved"]) == 1
+    assert [u["reason_code"] for u in payload["unsolved"]] == ["APPLY_FAILED"]
+    assert payload["unsolved"][0]["reason"] == "Value out of range"

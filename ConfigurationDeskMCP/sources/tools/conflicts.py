@@ -32,7 +32,8 @@ _PRESENTATION_RULES = (
         "(slash-delimited path under the context set), property (affected property or relation; "
         "empty if none), severity (Error, Warning, Info), effects (e.g. AbortBuild), and "
         "suggested_value_count. conflict_id stays the same across snapshots while the conflict "
-        "exists; snapshot indexes do not. Results are paginated; call again with next_offset to "
+        "exists (identical conflicts get suffixes -2, -3, ... that shift when an earlier one is "
+        "solved); snapshot indexes do not. Results are paginated; call again with next_offset to "
         "retrieve later pages. If error_code is CONFLICT_API_UNAVAILABLE, do NOT retry: call "
         "check_conflicts instead." + _PRESENTATION_RULES
     ),
@@ -211,7 +212,9 @@ async def solve_conflict(
         "created_during_run, and unsolved with reason_code: NO_SUGGESTED_VALUE (follow "
         "next_action: description first, then the documented remedy, then solve_conflict with an "
         "explicit value or the owning domain tool, or tell the user), WOULD_UNDO_CHANGE "
-        "(trade-off; explain it to the user), APPLY_FAILED. Some conflicts may stay unsolved; "
+        "(trade-off; explain it to the user), APPLY_FAILED, NOT_ATTEMPTED (still solvable: "
+        "max_changes was reached, or it was solved once and came back). Some conflicts may stay "
+        "unsolved; "
         "that is an expected result, not an error. If error_code is CONFLICT_API_UNAVAILABLE, "
         "do NOT retry: call check_conflicts instead." + _PRESENTATION_RULES
     ),

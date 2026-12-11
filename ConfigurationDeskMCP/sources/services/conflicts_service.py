@@ -492,12 +492,14 @@ def _describe_criteria(
 
 
 def assign_conflict_ids(conflicts: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Give each conflicting setting an ID that stays the same across snapshots while it exists.
+    """Give each conflicting setting an ID derived from its identity.
 
     Snapshot indexes shift whenever conflicts appear or disappear, so the ID is
     derived from the conflict type, context set, context path, and affected
-    property. Identical keys within one snapshot are disambiguated by their
-    order of occurrence.
+    property, and stays the same across snapshots while the conflict exists.
+    Identical keys within one snapshot are disambiguated by their order of
+    occurrence (``-2``, ``-3``, ...); those suffixes shift when an earlier
+    identical conflict disappears.
     """
     seen: Counter[str] = Counter()
     result = []
@@ -549,12 +551,17 @@ async def solve_all_conflicts(max_changes: int = DEFAULT_MAX_CHANGES) -> str:
     Conflicts created by earlier changes are picked up in later rounds. Loops are
     prevented by attempting each conflict at most once and by never applying a
     suggestion that restores a value this run already replaced.
+
+    Attempts are tracked per identity rather than per conflict_id, because the
+    occurrence suffix of identical conflicts shifts when one of them is solved.
+    An identity is attempted at most as often as it occurred at once in any
+    snapshot, and occurrences that failed are not targeted again.
     """
     conn = get_connection()
-    attempted: set[str] = set()
+    attempts: Counter[tuple[Any, ...]] = Counter()
+    peak: Counter[tuple[Any, ...]] = Counter()
     original_values: dict[tuple[str, str], Any] = {}
-    skipped_undo: dict[str, dict[str, Any]] = {}
-    failures: dict[str, dict[str, Any]] = {}
+    failures: dict[tuple[Any, ...], list[dict[str, Any]]] = {}
     solved: list[dict[str, Any]] = []
     changes = 0
 
@@ -566,21 +573,21 @@ async def solve_all_conflicts(max_changes: int = DEFAULT_MAX_CHANGES) -> str:
             _SOLVE_ALL_DETAILS,
             reconnect=False,
         )
-        return raw, assign_conflict_ids(raw["conflicts"])
+        conflicts = assign_conflict_ids(raw["conflicts"])
+        for identity, count in Counter(_identity(c) for c in conflicts).items():
+            peak[identity] = max(peak[identity], count)
+        return raw, conflicts
 
     try:
         first, current = await snapshot()
         initial = current
         while changes < max_changes:
-            target = _next_solve_all_target(current, attempted, original_values, skipped_undo)
+            target = _next_solve_all_target(current, attempts, peak, failures, original_values)
             if target is None:
                 break
-            conflict, suggestion = target
-            attempted.add(conflict["conflict_id"])
+            conflict, occurrence = target
             identity = _identity(conflict)
-            occurrence = sum(
-                1 for c in current[: conflict["index"] + 1] if _identity(c) == identity
-            )
+            attempts[identity] += 1
             result = await dispatch(
                 conflicts_com.apply_conflict_value,
                 conn,
@@ -589,10 +596,12 @@ async def solve_all_conflicts(max_changes: int = DEFAULT_MAX_CHANGES) -> str:
                 lambda details: choose_value(details["suggested_values"], None, details),
             )
             if not result.get("applied"):
-                failures[conflict["conflict_id"]] = {
-                    "conflict": _public_summary(conflict),
-                    "reason": result.get("apply_error") or result.get("reason") or "not found",
-                }
+                failures.setdefault(identity, []).append(
+                    {
+                        "conflict": _public_summary(conflict),
+                        "reason": result.get("apply_error") or result.get("reason") or "not found",
+                    }
+                )
                 _, current = await snapshot()
                 continue
 
@@ -610,10 +619,12 @@ async def solve_all_conflicts(max_changes: int = DEFAULT_MAX_CHANGES) -> str:
             if after_counts[identity] < before_counts[identity]:
                 solved.append(entry)
             else:
-                failures[conflict["conflict_id"]] = {
-                    **entry,
-                    "reason": "The value was applied, but the conflict is still reported.",
-                }
+                failures.setdefault(identity, []).append(
+                    {
+                        **entry,
+                        "reason": "The value was applied, but the conflict is still reported.",
+                    }
+                )
     except BridgeError as exc:
         if exc.error_code == conflicts_com.CONFLICT_API_UNAVAILABLE:
             return _api_unavailable_response(exc)
@@ -627,7 +638,7 @@ async def solve_all_conflicts(max_changes: int = DEFAULT_MAX_CHANGES) -> str:
         return _partial_solve_all_response(str(e), solved, failures)
 
     initial_counts = Counter(_identity(c) for c in initial)
-    unsolved = [_unsolved_entry(c, skipped_undo, failures) for c in current]
+    unsolved = _unsolved_entries(current, attempts, peak, failures, original_values)
     created = [_public_summary(c) for c in _added(current, initial_counts)]
     without_suggestion = sum(1 for u in unsolved if u["reason_code"] == "NO_SUGGESTED_VALUE")
     next_action = (
@@ -643,6 +654,13 @@ async def solve_all_conflicts(max_changes: int = DEFAULT_MAX_CHANGES) -> str:
         )
         + "Conflicts with reason_code WOULD_UNDO_CHANGE are trade-offs: explain them to the user "
         "instead of applying their suggestion."
+        + (
+            " Conflicts with reason_code NOT_ATTEMPTED still have an applicable suggestion: "
+            "call `solve_all_conflicts` again if max_changes was reached, otherwise solve them "
+            "with `solve_conflict` only after confirming with the user."
+            if any(u["reason_code"] == "NOT_ATTEMPTED" for u in unsolved)
+            else ""
+        )
     )
     return success_response(
         message=(
@@ -664,54 +682,95 @@ async def solve_all_conflicts(max_changes: int = DEFAULT_MAX_CHANGES) -> str:
 
 def _next_solve_all_target(
     conflicts: list[dict[str, Any]],
-    attempted: set[str],
+    attempts: Counter[tuple[Any, ...]],
+    peak: Counter[tuple[Any, ...]],
+    failures: dict[tuple[Any, ...], list[dict[str, Any]]],
     original_values: dict[tuple[str, str], Any],
-    skipped_undo: dict[str, dict[str, Any]],
-) -> tuple[dict[str, Any], dict[str, Any]] | None:
-    """Return the first not-yet-attempted conflict with an applicable suggestion."""
+) -> tuple[dict[str, Any], int] | None:
+    """Return the first eligible conflict with an applicable suggestion and its occurrence."""
+    seen: Counter[tuple[Any, ...]] = Counter()
     for conflict in conflicts:
-        details = conflict.get("details")
-        if conflict["conflict_id"] in attempted or details is None:
+        identity = _identity(conflict)
+        seen[identity] += 1
+        # Failed occurrences stay in front of their identical siblings, so skip them.
+        if attempts[identity] >= peak[identity] or seen[identity] <= len(
+            failures.get(identity, ())
+        ):
             continue
-        choice = choose_value(details["suggested_values"], None, details)
-        if "suggestion_index" not in choice:
+        suggestion = _applicable_suggestion(conflict)
+        if suggestion is None or _restores_replaced_value(conflict, suggestion, original_values):
             continue
-        suggestion = details["suggested_values"][choice["suggestion_index"]]
-        key = (conflict["context_path"], conflict["property"])
-        if key in original_values and suggestion["value"] == original_values[key]:
-            skipped_undo[conflict["conflict_id"]] = suggestion
-            continue
-        return conflict, suggestion
+        return conflict, seen[identity]
     return None
 
 
-def _unsolved_entry(
+def _applicable_suggestion(conflict: dict[str, Any]) -> dict[str, Any] | None:
+    details = conflict.get("details")
+    if details is None:
+        return None
+    choice = choose_value(details["suggested_values"], None, details)
+    if "suggestion_index" not in choice:
+        return None
+    return details["suggested_values"][choice["suggestion_index"]]
+
+
+def _restores_replaced_value(
     conflict: dict[str, Any],
-    skipped_undo: dict[str, dict[str, Any]],
-    failures: dict[str, dict[str, Any]],
-) -> dict[str, Any]:
-    entry = _public_summary(conflict)
-    conflict_id = conflict["conflict_id"]
-    if conflict_id in skipped_undo:
-        entry["reason_code"] = "WOULD_UNDO_CHANGE"
-        entry["reason"] = (
-            "Its suggestion restores a value this run replaced to solve another conflict."
-        )
-    elif conflict_id in failures:
-        entry["reason_code"] = "APPLY_FAILED"
-        entry["reason"] = failures[conflict_id]["reason"]
-    elif "details" in conflict:
-        choice = choose_value(conflict["details"]["suggested_values"], None, conflict["details"])
-        entry["reason_code"] = "NO_SUGGESTED_VALUE"
-        entry["reason"] = choice.get("reason", "")
-    else:
-        entry["reason_code"] = "NO_SUGGESTED_VALUE"
-        entry["reason"] = "The conflict has no suggested value."
-    return entry
+    suggestion: dict[str, Any],
+    original_values: dict[tuple[str, str], Any],
+) -> bool:
+    key = (conflict["context_path"], conflict["property"])
+    return key in original_values and suggestion["value"] == original_values[key]
+
+
+def _unsolved_entries(
+    conflicts: list[dict[str, Any]],
+    attempts: Counter[tuple[Any, ...]],
+    peak: Counter[tuple[Any, ...]],
+    failures: dict[tuple[Any, ...], list[dict[str, Any]]],
+    original_values: dict[tuple[str, str], Any],
+) -> list[dict[str, Any]]:
+    seen: Counter[tuple[Any, ...]] = Counter()
+    entries = []
+    for conflict in conflicts:
+        identity = _identity(conflict)
+        seen[identity] += 1
+        entry = _public_summary(conflict)
+        identity_failures = failures.get(identity, [])
+        suggestion = _applicable_suggestion(conflict)
+        if seen[identity] <= len(identity_failures):
+            entry["reason_code"] = "APPLY_FAILED"
+            entry["reason"] = identity_failures[seen[identity] - 1]["reason"]
+        elif suggestion is None:
+            entry["reason_code"] = "NO_SUGGESTED_VALUE"
+            if "details" in conflict:
+                details = conflict["details"]
+                entry["reason"] = choose_value(details["suggested_values"], None, details).get(
+                    "reason", ""
+                )
+            else:
+                entry["reason"] = "The conflict has no suggested value."
+        elif _restores_replaced_value(conflict, suggestion, original_values):
+            entry["reason_code"] = "WOULD_UNDO_CHANGE"
+            entry["reason"] = (
+                "Its suggestion restores a value this run replaced to solve another conflict."
+            )
+        else:
+            entry["reason_code"] = "NOT_ATTEMPTED"
+            entry["reason"] = (
+                "It was already solved once in this run and came back; it is not attempted "
+                "again to avoid a loop."
+                if attempts[identity] >= peak[identity]
+                else "max_changes was reached before it was attempted."
+            )
+        entries.append(entry)
+    return entries
 
 
 def _partial_solve_all_response(
-    message: str, solved: list[dict[str, Any]], failures: dict[str, dict[str, Any]]
+    message: str,
+    solved: list[dict[str, Any]],
+    failures: dict[tuple[Any, ...], list[dict[str, Any]]],
 ) -> str:
     return error_response(
         f"solve_all_conflicts stopped after an error: {message}",
@@ -722,5 +781,5 @@ def _partial_solve_all_response(
             "current state before continuing."
         ),
         solved=solved,
-        failed=list(failures.values()),
+        failed=[failure for entries in failures.values() for failure in entries],
     )

@@ -37,7 +37,7 @@ Each conflict is one conflicting setting reported by ConfigurationDesk and conta
 
 | Field | Meaning |
 |---|---|
-| `conflict_id` | Identifier derived from the conflict type, context set, context path, and affected property. It stays the same across snapshots while the conflict exists. |
+| `conflict_id` | Identifier derived from the conflict type, context set, context path, and affected property. It stays the same across snapshots while the conflict exists. Identical conflicts in one snapshot get the suffixes `-2`, `-3`, ... in order of occurrence; these suffixes shift when an earlier identical conflict is solved. |
 | `index` | Position in this snapshot only. Do not reuse it after the configuration changes. |
 | `name` | Display name of the conflict type, as shown in the Conflicts Viewer. |
 | `type` | Internal conflict type name. |
@@ -123,7 +123,9 @@ an applicable suggestion is left:
 Two rules prevent endless loops: each conflict is attempted at most once, and a
 suggestion is skipped when it would restore a value this run already replaced
 (for example, a warning that suggests turning off a setting the run turned on to
-solve an error).
+solve an error). Identical conflicts (same type, context set, context path, and
+property) are tracked together: solving one of them does not stop the others
+from being attempted.
 
 The response contains `solved` (with previous and applied values),
 `created_during_run`, `changes_applied`, `max_changes_reached`, and `unsolved`.
@@ -134,6 +136,7 @@ Each unsolved conflict has a `reason_code`:
 | `NO_SUGGESTED_VALUE` | No applicable suggestion. Read the description, then the documented remedy, and solve it with `solve_conflict` and an explicit value or the owning domain tool, or tell the user. |
 | `WOULD_UNDO_CHANGE` | Its suggestion would bring back a conflict solved in this run; explain the trade-off to the user. |
 | `APPLY_FAILED` | ConfigurationDesk rejected the value, or the conflict remained after applying it. |
+| `NOT_ATTEMPTED` | It still has an applicable suggestion, but `max_changes` was reached, or it was solved once in this run and came back. Call `solve_all_conflicts` again, or confirm with the user before using `solve_conflict`. |
 
 Unsolved conflicts are an expected result, not an error.
 
