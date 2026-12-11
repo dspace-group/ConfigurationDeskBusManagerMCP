@@ -2,7 +2,7 @@
 
 This file provides third-party license attribution information for dependencies used by this repository.
 
-The inventory below is generated from the public `uv.lock` for the `0.1.0` release. It covers runtime, executable-build, and test dependencies used by this repository.
+The inventory below is generated from the public `uv.lock` for the `0.2.0` release. It covers runtime, executable-build, and test dependencies used by this repository.
 
 Each listed package is obtained from public PyPI and is subject to its own license terms, copyright notices, and license text. This file is provided for attribution and transparency purposes and does not replace the applicable third-party license texts.
 
