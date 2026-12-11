@@ -41,6 +41,8 @@
     "generate_bus_containers",
     "get_application_status",
     "get_build_result",
+    "get_conflict_details",
+    "get_conflicts_snapshot",
     "get_project_path",
     "import_hardware_topology",
     "list_applications",
@@ -79,6 +81,8 @@
     "set_io_function_block_property",
     "set_matrix_element_property",
     "set_project_root",
+    "solve_all_conflicts",
+    "solve_conflict",
     "start_configurationdesk",
     "stop_configurationdesk",
     "undo"

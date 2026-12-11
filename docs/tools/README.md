@@ -15,7 +15,7 @@ For ConfigurationDesk product concepts, use the documentation delivered with you
 3. Use the domain pages below to choose tools by outcome.
 4. Check `success`, `verified`, `error_code`, `recovery_hint`, and `next_action`on every response.
 
-The server exposes 82 tools across the 12 domains below.
+The server exposes 86 tools across the 13 domains below.
 
 ## Domain Index
 
@@ -32,6 +32,7 @@ The server exposes 82 tools across the 12 domains below.
 | [Bus Access](bus-access-mcp-tools.md) | 11 | Bus I/O blocks, bus access, channel assignment |
 | [Build Management](build-management-mcp-tools.md) | 2 | Conflict-checked build and result discovery |
 | [Working Views and Conflicts](working-view-mcp-tools.md) | 6 | Working-view files and conflict reporting |
+| [Conflicts](conflicts-mcp-tools.md) | 4 | Conflict snapshots, conflict details, and solving one or all conflicts through the Conflicts API (ConfigurationDesk 2026-B or later) |
 | I/O Functions | 3 | `list_io_function_block_types`, `add_io_function_block`, and `connect_function_block_port_to_model_port` |
 
 ## Response Contract
@@ -52,7 +53,7 @@ Use `retryable` with `recovery_hint` and `next_action`; do not repeatedly retry 
 
 ## Pagination
 
-Potentially large read operations accept `offset` and `limit`: `list_bus_access_requests`, `find_bus_config_elements`, `list_matrices`, `find_matrix_elements`, and `list_configuration`. `offset` is zero-based; `limit` defaults to 100 and cannot exceed 1000. When `next_offset` is not `null`, pass it as the next call's `offset` to retrieve the following page.
+Potentially large read operations accept `offset` and `limit`: `list_bus_access_requests`, `find_bus_config_elements`, `list_matrices`, `find_matrix_elements`, `list_configuration`, and `get_conflicts_snapshot`. `offset` is zero-based; `limit` defaults to 100 and cannot exceed 1000. When `next_offset` is not `null`, pass it as the next call's `offset` to retrieve the following page.
 
 Successful paginated responses include `count` and `total_count` for the full result size, `returned_count` for the current page, plus `offset`, `limit`, and `next_offset`. `list_matrices` applies the requested page independently to its `clusters` and `ecus` views; `view_counts` reports the complete size of each view.
 
