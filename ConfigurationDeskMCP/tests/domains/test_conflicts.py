@@ -906,9 +906,7 @@ def test_solve_all_conflicts_solves_every_identical_conflict(fake_bridge, monkey
     assert payload["remaining_count"] == 0
 
 
-def test_solve_all_conflicts_tries_next_identical_conflict_after_failure(
-    fake_bridge, monkeypatch
-):
+def test_solve_all_conflicts_tries_next_identical_conflict_after_failure(fake_bridge, monkeypatch):
     manager = _LiveManager([])
     rejected = _duplicate(manager, error="Value out of range")
     manager.settings = [rejected, _duplicate(manager)]
