@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "configurationdesk-mcp-server"
-version = "0.1.0"
+version = "0.2.0"
 description = "MCP server for dSPACE ConfigurationDesk and BusManager"
 readme = "README.md"
 license = "Apache-2.0"
@@ -27,7 +27,7 @@ dependencies = [
     "mcp>=1.30.0,<3",
     "pydantic>=2.0",
     "pydantic-settings>=2.0",
-    "configurationdesk-com-bridge>=0.1.0",
+    "configurationdesk-com-bridge>=0.2.0",
     "pywin32>=306; sys_platform == 'win32'",
 ]
 
