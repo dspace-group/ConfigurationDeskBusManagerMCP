@@ -379,6 +379,7 @@ def dispatch_returns() -> dict[str, Any]:
             "EngineAndBodyECUs_64-bit",
             "demosmd_io",
         ],
+        "list_model_connections": [],
         "add_model_to_signal_chain": {"port_blocks_added": 2},
         "add_model_port_block_to_signal_chain": {
             "port_block_name": "In1",
