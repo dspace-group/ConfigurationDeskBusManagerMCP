@@ -196,6 +196,45 @@ class ListModelPortsInput(BaseModel):
     )
 
 
+class ListModelConnectionsInput(BaseModel):
+    model_name: Optional[str] = Field(
+        default=None,
+        min_length=1,
+        description="Show connections involving this model, e.g. 'Plant'. Omit for all models.",
+    )
+    other_model_name: Optional[str] = Field(
+        default=None,
+        min_length=1,
+        description="Optional second model, e.g. 'Controller'; requires model_name.",
+    )
+    direction: Literal["all", "incoming", "outgoing"] = Field(
+        default="all",
+        description=(
+            "Relative to model_name: 'incoming' means models sending data to it; "
+            "'outgoing' means models receiving data from it. Requires model_name unless 'all'."
+        ),
+    )
+    offset: int = Field(
+        default=0,
+        ge=0,
+        description="Zero-based offset into `connections`. Use `next_offset` from the previous response.",
+    )
+    limit: int = Field(
+        default=DEFAULT_PAGE_LIMIT,
+        ge=1,
+        le=MAX_PAGE_LIMIT,
+        description="Maximum connections per page; default 100, maximum 1000.",
+    )
+
+    @model_validator(mode="after")
+    def _check_model_scope(self):
+        if self.model_name is None and (
+            self.other_model_name is not None or self.direction != "all"
+        ):
+            raise ValueError("other_model_name and directional filters require model_name.")
+        return self
+
+
 class ConnectModelPortToModelPortInput(BaseModel):
     source_model_name: str = Field(
         description="Model that contains the source model port, e.g. 'SenderModel'"

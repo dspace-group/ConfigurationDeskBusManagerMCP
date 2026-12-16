@@ -13,6 +13,7 @@ from sources.models.model_topology_inputs import (
     ConnectModelPortBlockToModelPortBlockInput,
     ConnectModelPortToModelPortInput,
     CreateApplicationProcessInput,
+    ListModelConnectionsInput,
     ListModelPortBlocksInput,
     ListModelPortsInput,
     OptimizeApplicationProcessConfigurationInput,
@@ -561,6 +562,45 @@ async def list_model_port_blocks(input: ListModelPortBlocksInput) -> str:
 async def list_model_ports(input: ListModelPortsInput) -> str:
     return await svc.list_model_ports(
         input.model_name, input.port_block_name, input.offset, input.limit
+    )
+
+
+@mcp.tool(
+    name="list_model_connections",
+    description=(
+        "[SIGNAL CHAIN — DISCOVERY] DECISION RULE: use this tool to inspect existing mappings "
+        "between model ports. To inspect port properties instead, use list_model_ports. "
+        "TRIGGER PHRASES: 'which models send data to Plant?', 'where does Plant send data?', "
+        "'show the connections between Plant and Controller'. "
+        "INPUT: omit model_name for all mappings, or name a model and optionally other_model_name "
+        "for a pair. Relative to model_name, 'incoming' finds senders and 'outgoing' finds receivers. "
+        "WHAT IT RETURNS: connections, one per pair of connected model port blocks, each with "
+        "name (e.g. 'Model port block A1 of model A sends data to model port block B1 of "
+        "model B'), source and target (model, model port block, and its hierarchy path), type, "
+        "and port_mappings listing the mapped ports by source_port_path and target_port_path. "
+        "The source is the end that is a data outport; data flows from source to target. "
+        "HOW TO ANSWER: always state the direction, from source to target. For the connections "
+        "of one model or between two models, list each connection's name. For connections of "
+        "all models, state only which model sends data to which, once per sending and "
+        "receiving model (e.g. 'Model A sends data to model B'); if data flows both ways, "
+        "give both directions. For questions about which models are connected to a model, send "
+        "data to it, or receive data from it, answer with one sentence per model in the same "
+        "form. Without "
+        "model_name, every connection is returned: its source model sends data and its target "
+        "model receives data. "
+        "Pass next_offset as offset for the next page. Read-only — does not create connections."
+    ),
+    annotations={
+        "readOnlyHint": True,
+        "destructiveHint": False,
+        "idempotentHint": True,
+        "openWorldHint": False,
+    },
+)
+@with_preconditions("connection", "project", "application")
+async def list_model_connections(input: ListModelConnectionsInput) -> str:
+    return await svc.list_model_connections(
+        input.model_name, input.other_model_name, input.direction, input.offset, input.limit
     )
 
 

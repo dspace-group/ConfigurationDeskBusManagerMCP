@@ -23,7 +23,7 @@ dev = [
     { name = "pytest", specifier = ">=9.2.0" },
     { name = "pytest-asyncio", specifier = ">=1.5.0" },
     { name = "pytest-cov", specifier = ">=7.1.0" },
-    { name = "ruff", specifier = ">=0.17.5" },
+    { name = "ruff", specifier = ">=0.17.6" },
 ]
 
 [[package]]
@@ -297,7 +297,7 @@ wheels = [
 
 [[package]]
 name = "configurationdesk-com-bridge"
-version = "0.1.0"
+version = "0.2.0"
 source = { editable = "configurationdesk_com_bridge" }
 
 [package.optional-dependencies]
@@ -311,7 +311,7 @@ provides-extras = ["com"]
 
 [[package]]
 name = "configurationdesk-mcp-server"
-version = "0.1.0"
+version = "0.2.0"
 source = { editable = "ConfigurationDeskMCP" }
 dependencies = [
     { name = "configurationdesk-com-bridge" },

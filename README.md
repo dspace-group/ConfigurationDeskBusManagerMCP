@@ -1,6 +1,6 @@
 # ConfigurationDesk MCP Server
 
-This MCP server automates dSPACE ConfigurationDesk and Bus Manager via their COM automation interfaces. It provides project, application, hardware, bus-configuration, communication-matrix, and build automation through **86 tools**, 11 resources, and 15 prompts.
+This MCP server automates dSPACE ConfigurationDesk and Bus Manager via their COM automation interfaces. It provides project, application, hardware, bus-configuration, communication-matrix, and build automation through **87 tools**, 11 resources, and 15 prompts.
 
 ConfigurationDesk and Bus Manager are useful partners for AI-driven real-time application configuration: a AI agent can create and adapt a configuration, while the dSPACE tools provide the domain operations, COM automation, and build integration on a local Windows machine.
 
@@ -154,7 +154,7 @@ flowchart TB
     subgraph MCP["ConfigurationDeskMCP"]
         direction TB
         Server["FastMCP Server\nsources/server/app.py"]
-        Tools["Tools\n13 domains · 86 tools"]
+        Tools["Tools\n13 domains · 87 tools"]
         Resources["Resources\nautomation guides"]
         Prompts["Prompts\nworkflow templates"]
         Services["Services\n13 modules"]
@@ -238,17 +238,17 @@ CI runs the same checks on Windows across Python 3.11–3.13 ([.github/workflows
 
 | Document | What it covers |
 | --- | --- |
-| docs/README.md | Documentation index |
+| [docs/README.md](docs/README.md) | Documentation index |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Server architecture and data flow |
-| docs/com-bridge-architecture.md | STA thread, `dispatch()`, COM lifecycle |
-| docs/configuration.md | All settings, transports, client config |
-| docs/extending.md | Add tools, domains, resources, prompts |
-| docs/tools/README.md | Per-domain tool reference + glossary |
-| docs/prompts/README.md | Prompt coverage and copy-and-adapt workflow requests |
-| docs/prompts/tool-map.md | All 86 tools mapped to a prompt or domain guide |
-| docs/clients.md | Connect VS Code, Claude, custom clients |
-| docs/mcp-inspector.md | Test tools interactively in a browser |
-| docs/windows-executable.md | Download and verify the Windows executable |
+| [docs/com-bridge-architecture.md](docs/com-bridge-architecture.md) | STA thread, `dispatch()`, COM lifecycle |
+| [docs/configuration.md](docs/configuration.md) | All settings, transports, client config |
+| [docs/extending.md](docs/extending.md) | Add tools, domains, resources, prompts |
+| [docs/tools/README.md](docs/tools/README.md) | Per-domain tool reference + glossary |
+| [docs/prompts/README.md](docs/prompts/README.md) | Prompt coverage and copy-and-adapt workflow requests |
+| [docs/prompts/tool-map.md](docs/prompts/tool-map.md) | All 87 tools mapped to a prompt or domain guide |
+| [docs/clients.md](docs/clients.md) | Connect VS Code, Claude, custom clients |
+| [docs/mcp-inspector.md](docs/mcp-inspector.md) | Test tools interactively in a browser |
+| [docs/windows-executable.md](docs/windows-executable.md) | Download and verify the Windows executable |
 
 **Domain knowledge** (ConfigurationDesk concepts and COM APIs) is delivered with licensed ConfigurationDesk documentation. This repository documents the MCP server and bridge behavior.
 
