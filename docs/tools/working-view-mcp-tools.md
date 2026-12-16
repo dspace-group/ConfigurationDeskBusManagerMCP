@@ -25,6 +25,10 @@ file, and inspect conflicts before a build or other high-impact operation.
 3. Use the owning domain tool to resolve the issue.
 4. Call `check_conflicts` again before `build_application`.
 
+On ConfigurationDesk 2026-B or later, `get_conflicts_snapshot` in
+[Conflicts](conflicts-mcp-tools.md) reads the same conflicts through the
+Conflicts API, including severity, context path, and effects.
+
 ## Working-View Workflow
 
 1. Call `create_working_view` when a workflow needs a named subset of the signal

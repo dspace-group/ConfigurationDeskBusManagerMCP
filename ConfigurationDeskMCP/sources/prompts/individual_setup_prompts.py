@@ -393,19 +393,44 @@ Goal: surface configuration issues and fix them before container generation or b
 {_ENSURE_RUNNING}
 
 ## Step 1 — Check
-Call `check_conflicts`. It returns each conflict with its name, context, property,
-current value, suggested values, and effect.
+Call `get_conflicts_snapshot`. Report conflicts grouped by context set, identified by
+name, context path, and property (never by conflict_id). If it returns
+CONFLICT_API_UNAVAILABLE (ConfigurationDesk older than 2026-B), call `check_conflicts`
+instead and use the common fixes in Step 3.
 
-## Step 2 — Apply the common fixes
-- "No hardware assigned" → `assign_hardware_automatically` (or `auto_assign_channel_set`).
-- "Baud rate mismatch" → `set_io_function_block_property` with property_name="BaudRate".
-- "Port not mappable" → `set_function_port_property` with property_name="IsMappable", value=true.
-- "Model analysis required" → `analyze_models`.
-- "Bus access not assigned" → `assign_bus_access`.
-- "Bus containers outdated" → call `generate_bus_containers` only if the user asked for BSC/container output.
+## Step 2 — Solve conflicts with suggested values
+Call `solve_all_conflicts`. It applies every applicable suggestion, including those of
+conflicts created along the way, and never undoes its own changes. (To solve a single
+conflict, call `solve_conflict` with its name, context_path, and property.) For a
+`solve_conflict` response that lists new_conflicts, solve those next the
+same way, except entries with would_undo_this_change=true (their suggestion would bring
+the solved conflict back): report that trade-off to the user instead. Never solve the
+same conflict twice in one run.
 
-## Step 3 — Re-check
-Call `check_conflicts` again and repeat until clean.
+## Step 3 — Solve conflicts without a usable suggestion
+For each unsolved conflict with reason_code NO_SUGGESTED_VALUE (or a `solve_conflict`
+NO_SUGGESTED_VALUE response):
+1. Read details.description first. If it is empty, look up the remedy: if a dSPACE
+   documentation tool is available, search the "ConfigurationDesk Conflicts"
+   documentation for the conflict name and read its "Remedy" section. Otherwise use
+   `get_conflict_details` (affected object and role, property, current value,
+   additional details).
+2. Carry out the remedy with existing tools:
+   - Set or assign a value of the conflict's property or relation → `solve_conflict`
+     with value set to that value, or to the name/path of the object to assign
+     (e.g. a task or processing unit). Create a missing object first with its owning tool.
+   - Common fixes: "No hardware assigned" → `assign_hardware_automatically`;
+     "Baud rate mismatch" → `set_io_function_block_property` (property_name="BaudRate");
+     "Port not mappable" → `set_function_port_property` (property_name="IsMappable",
+     value=true); "Model analysis required" → `analyze_models`; "Bus access not
+     assigned" → `assign_bus_access`; "Bus containers outdated" → `generate_bus_containers`
+     only if the user asked for BSC/container output.
+3. If no tool can carry out the remedy, tell the user the remedy and that it must be done
+   manually in ConfigurationDesk.
+
+## Step 4 — Re-check
+Call `get_conflicts_snapshot` again (or `check_conflicts` on older releases). Stop when
+no conflict can be solved further; do not loop on the same conflict.
 """
 
 
